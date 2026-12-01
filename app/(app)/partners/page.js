@@ -38,7 +38,7 @@ export default async function PartnersPage({ searchParams }) {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="ลูกค้า / ผู้จำหน่าย" description="ทะเบียนคู่ค้าของร้าน — ข้อมูลซิงค์จาก ProMaxx" />
+      <PageHeader title="ลูกค้า / ผู้จำหน่าย" description="ทะเบียนลูกค้าและผู้จำหน่ายของร้าน" />
 
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-3">
         <Stat label="ลูกค้า" value={(count('customer') + count('both')).toLocaleString('th-TH')} icon="Users" />

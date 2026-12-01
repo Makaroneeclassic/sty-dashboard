@@ -6,9 +6,9 @@ import toast from 'react-hot-toast';
 import Link from 'next/link';
 import { Barcode, LoaderCircle, Plus, Printer, ScanBarcode, Trash2 } from 'lucide-react';
 import { formatBaht } from '@/lib/thai';
-import { syncedFrom, TAX_TYPES } from '@/lib/shop';
+import { TAX_TYPES } from '@/lib/shop';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
-import { Dialog, Field, SearchBox, ServerPager, SyncedNotice, apiJson, useQueryUpdater } from '@/components/ShopKit';
+import { Dialog, Field, SearchBox, ServerPager, apiJson, useQueryUpdater } from '@/components/ShopKit';
 
 /**
  * หน้าสินค้า — ช่องยิงบาร์โค้ด + ตารางค้นหา + กล่องรายละเอียด/แก้ไข
@@ -67,7 +67,7 @@ export default function ProductBrowser({ items, total, page, pageSize, q, groupI
               {items.length === 0 ? (
                 <tr>
                   <td colSpan={showCost ? 6 : 5} className="text-center text-[var(--color-ink-muted)] py-8">
-                    {q || groupId ? 'ไม่พบสินค้าที่ตรงกับการค้นหา' : 'ยังไม่มีสินค้า — นำเข้าจาก ProMaxx ด้วย npm run import:promaxx'}
+                    {q || groupId ? 'ไม่พบสินค้าที่ตรงกับการค้นหา' : 'ยังไม่มีสินค้า'}
                   </td>
                 </tr>
               ) : (
@@ -277,7 +277,6 @@ function ProductDialog({ id, groups, canManage, showCost, onClose }) {
   }
 
   const it = data.item;
-  const source = syncedFrom(it);
   const groupPath = it.group ? [it.group.parent?.name, it.group.name].filter(Boolean).join(' › ') : '—';
 
   return (
@@ -316,7 +315,7 @@ function ProductDialog({ id, groups, canManage, showCost, onClose }) {
           <Info label="ราคาขาย" value={Number(it.salePrice) > 0 ? formatBaht(it.salePrice) : 'ไม่มีราคา'} />
           {showCost ? <Info label="ต้นทุนเฉลี่ย" value={it.unitCost != null ? formatBaht(it.unitCost) : '—'} /> : null}
           <Info label="หน่วย" value={it.unit} />
-          <Info label="คงเหลือ (ระบบนี้)" value={`${Number(it.quantity).toLocaleString('th-TH')} ${it.unit}`} hint="ยังไม่ได้นำเข้ายอดจาก ProMaxx" />
+          <Info label="คงเหลือ (ระบบนี้)" value={`${Number(it.quantity).toLocaleString('th-TH')} ${it.unit}`} hint="ตัดตามการขาย/รับของ" />
         </div>
 
         <section>
@@ -351,7 +350,6 @@ function ProductDialog({ id, groups, canManage, showCost, onClose }) {
 
         {canManage ? (
           <form id="product-form" onSubmit={save} className="space-y-3">
-            <SyncedNotice source={source} />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="ชื่อสินค้า" className="sm:col-span-2">
                 <input className="input" value={form.name} onChange={set('name')} required />
@@ -391,7 +389,7 @@ function ProductDialog({ id, groups, canManage, showCost, onClose }) {
                   ))}
                 </select>
               </Field>
-              <Field label="จุดสั่งซื้อซ้ำ" hint="ค่าของระบบนี้ ไม่ถูกซิงค์ทับ">
+              <Field label="จุดสั่งซื้อซ้ำ" hint="ต่ำกว่านี้ถือว่าใกล้หมด">
                 <input type="number" min="0" step="0.01" className="input tnum text-end" value={form.reorderPoint} onChange={set('reorderPoint')} />
               </Field>
             </div>

@@ -3,7 +3,7 @@
  * POST /api/pos/sales — ออกบิลขายหน้าร้าน
  *
  * body: {
- *   billType: 'ORNM' | 'ORVM' | 'ORNC' | 'ORVC',
+ *   billType: 'receipt' | 'receipt_tax_invoice' | 'invoice' | 'tax_invoice',
  *   partnerId?: uuid,
  *   customer?: { name, taxId, branch, address, phone }   // ทับข้อมูลจากคู่ค้าได้ (ใบกำกับภาษี)
  *   lines: [{ itemId, quantity, unitPrice, discountAmount? }],
@@ -12,21 +12,21 @@
  *   note?: string
  * }
  *
- * ทุกอย่างอยู่ในทรานแซกชันเดียว: ออกเลขใบ (แบบ ProMaxx รายเดือน) → บันทึกบิล + รายการ
+ * ทุกอย่างอยู่ในทรานแซกชันเดียว: ออกเลขใบ (คำนำหน้าตามข้อมูลบริษัท) → บันทึกบิล + รายการ
  * → บันทึกรับเงิน (บิลเงินสด) → ตัดสต็อกทุกบรรทัดที่เป็นสินค้าตัดสต็อก → ราคาล่าสุดของลูกค้า
  * ถ้าขั้นใดล้ม ไม่มีอะไรถูกบันทึกเลย เลขใบไม่ถูกกิน
  *
  * ราคาและต้นทุนรับจากหน้าเว็บเฉพาะราคาขาย (พนักงานต่อราคาได้) ส่วนชื่อ หน่วย ต้นทุน อ่านจาก
  * ฐานข้อมูลเสมอ — ไม่เชื่อสิ่งที่หน้าเว็บส่งมา
  *
- * สต็อกติดลบได้ตั้งใจ: ยอดใน ProMaxx ติดลบอยู่หลายร้อยรายการ และยอดยกมาจะถูกนับใหม่วันตัดระบบ
- * การห้ามขายตอนสต็อกไม่พอจะทำให้หน้าร้านขายของที่มีอยู่จริงไม่ได้
+ * สต็อกติดลบได้ตั้งใจ: ยอดในระบบอาจคลาดจากของจริง (ยังไม่ได้นับยกมา / รับของยังไม่ได้บันทึก)
+ * การห้ามขายตอนสต็อกไม่พอจะทำให้หน้าร้านขายของที่มีอยู่จริงไม่ได้ — ให้แก้ด้วยการปรับยอดตามการนับจริง
  */
 
 import { prisma } from '@/lib/db';
 import { authorize } from '@/lib/session';
 import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2 } from '@/lib/tax';
-import { POS_BILL_TYPES, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing } from '@/lib/pos';
+import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing } from '@/lib/pos';
 import { PRODUCT_TYPE } from '@/lib/shop';
 import { writeAudit } from '@/lib/audit';
 import { ok, created, badRequest, forbidden, readJson, routeError, isUuid } from '@/lib/json';
@@ -40,8 +40,8 @@ export async function GET(request) {
   start.setTime(start.getTime() - 24 * 3_600_000);
   try {
     const docs = await prisma.salesDocument.findMany({
-      where: { companyId: session.companyId, docPrefix: { in: Object.keys(POS_BILL_TYPES) }, createdAt: { gte: start } },
-      select: { id: true, docNumber: true, docPrefix: true, customerName: true, grandTotal: true, status: true, paymentMethod: true, createdAt: true },
+      where: { companyId: session.companyId, businessLine: POS_BUSINESS_LINE, createdAt: { gte: start } },
+      select: { id: true, docNumber: true, docType: true, customerName: true, grandTotal: true, status: true, paymentMethod: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
       take: 30,
     });
@@ -93,9 +93,6 @@ export async function POST(request) {
         : null,
     ]);
     if (!company) return forbidden();
-    if (!company.posLive) {
-      return badRequest('ยังไม่เปิดขายจริงในระบบนี้ (ช่วงใช้คู่กับ ProMaxx) — ออกบิลที่ ProMaxx หรือให้ผู้ดูแลเปิดโหมดขายจริง');
-    }
     if (bill.tax && !company.vatRegistered) return badRequest('บริษัทยังไม่ได้ตั้งเป็นผู้จด VAT จึงออกใบกำกับภาษีไม่ได้');
     const byId = new Map(items.map((it) => [it.id, it]));
     const missingItem = lines.find((l) => !byId.has(l.itemId));
@@ -161,13 +158,12 @@ export async function POST(request) {
     const note = String(body?.note ?? '').trim().slice(0, 500) || null;
 
     const doc = await prisma.$transaction(async (tx) => {
-      const docNumber = await nextDocNumber(tx, { company, docType: bill.docType, issueDate: now, prefix: bill.prefix });
+      const docNumber = await nextDocNumber(tx, { company, docType: bill.docType, issueDate: now });
       const saved = await tx.salesDocument.create({
         data: {
           companyId,
           docType: bill.docType,
           docNumber,
-          docPrefix: bill.prefix,
           status: bill.credit ? 'sent' : 'paid',
           issueDate,
           dueDate: bill.credit ? new Date(issueDate.getTime() + creditDays * 86_400_000) : null,
@@ -188,7 +184,7 @@ export async function POST(request) {
           paidAt: bill.credit ? null : now,
           notes: company.paymentNote ?? null,
           internalNotes: note,
-          businessLine: 'shop',
+          businessLine: POS_BUSINESS_LINE,
           stockPosted: true,
           createdById: session.sub,
           items: {

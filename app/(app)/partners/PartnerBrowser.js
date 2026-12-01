@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { LoaderCircle, MapPin, Plus } from 'lucide-react';
 import { formatBaht } from '@/lib/thai';
-import { PARTNER_TYPES, syncedFrom } from '@/lib/shop';
-import { Dialog, Field, SearchBox, ServerPager, SyncedNotice, apiJson, useQueryUpdater } from '@/components/ShopKit';
+import { PARTNER_TYPES } from '@/lib/shop';
+import { Dialog, Field, SearchBox, ServerPager, apiJson, useQueryUpdater } from '@/components/ShopKit';
 
 const EMPTY = { name: '', taxId: '', taxBranch: '', phone: '', mobile: '', email: '', creditDays: '', note: '' };
 
@@ -221,7 +221,6 @@ function PartnerDialog({ id, canManage, onClose }) {
 
         {canManage ? (
           <form id="partner-form" onSubmit={save} className="space-y-3">
-            <SyncedNotice source={syncedFrom(p)} />
             <PartnerFields form={form} set={set} />
           </form>
         ) : (

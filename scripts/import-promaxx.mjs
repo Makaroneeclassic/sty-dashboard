@@ -1,21 +1,18 @@
 /**
- * นำเข้าข้อมูลจาก ProMaxx (ไฟล์ .bak ที่สำรองทุกวัน) เข้าระบบร้าน STY
+ * ย้ายข้อมูลเก่าจากโปรแกรม ProMaxx (ไฟล์ .bak) เข้าระบบร้าน STY — ทำครั้งเดียวตอนเริ่มใช้ระบบ
  *
- *   npm run import:promaxx -- <ไฟล์.bak> [--company STY] [--dry-run] [--keep-container]
+ *   npm run import:promaxx -- <ไฟล์.bak> [--company STY] [--dry-run] [--force] [--keep-container]
  *
- * รอบนี้ (เฟส 1) นำเข้าข้อมูลหลัก เรียงตาม foreign key:
+ * ระบบนี้เป็นระบบของร้านเองบน cloud ไม่ได้ใช้คู่หรือซิงค์กับ ProMaxx — สคริปต์นี้แค่ยกข้อมูลเก่า
+ * มาเป็นข้อมูลตั้งต้น เรียงตาม foreign key:
  *   กลุ่มสินค้า → คู่ค้า + ที่อยู่ → สินค้า → บาร์โค้ด → ราคาล่าสุดต่อลูกค้า
- * เอกสารซื้อขายและการเคลื่อนไหวสต็อกจะตามมาในเฟส 3
  *
- * รันซ้ำทุกวันได้: ทุกแถวมี (sourceSystem = 'promaxx', sourceRef = คีย์ใน ProMaxx)
- * เป็น unique จึงใช้ INSERT … ON CONFLICT DO UPDATE — แถวที่ ProMaxx แก้จะถูกอัปเดต
- * แถวใหม่ถูกเพิ่ม และไม่มีวันเกิดแถวซ้ำ สินค้าที่หายไปจาก ProMaxx ถูกปิด (isActive=false)
- * ไม่ใช่ลบ เพราะอาจมีเอกสารในระบบนี้ผูกอยู่
+ * ทุกแถวเก็บ (sourceSystem = 'promaxx', sourceRef = คีย์เดิม) ไว้เป็นที่มา และใช้เป็นคีย์
+ * INSERT … ON CONFLICT DO UPDATE — รันซ้ำจึงไม่เกิดแถวซ้ำ แต่ **จะทับค่าที่แก้ในระบบนี้**
+ * (ชื่อ ราคา ต้นทุน ข้อมูลลูกค้า) ด้วยค่าจากไฟล์ สคริปต์จึงไม่ยอมรันซ้ำถ้าไม่ใส่ --force
  *
- * ทางเดียว: อ่านจาก ProMaxx อย่างเดียว ไม่เคยเขียนกลับ ไฟล์ .bak ต้นฉบับไม่ถูกแตะ
- *
- * สิ่งที่ "ไม่" ทับตอนนำเข้าซ้ำ: ยอดคงเหลือ (quantity) และจุดสั่งซื้อ (reorderPoint)
- * ของสินค้า — สองค่านี้เป็นของระบบนี้ (ยอดคงเหลือคำนวณจากการเคลื่อนไหว)
+ * อ่านไฟล์อย่างเดียว ไฟล์ .bak ต้นฉบับไม่ถูกแตะ
+ * ไม่ทับยอดคงเหลือ (quantity) และจุดสั่งซื้อ (reorderPoint) ของสินค้า
  */
 
 // เวลาใน Firebird เป็นเวลาท้องถิ่นไม่มีโซน — ตีความเป็นเวลาไทยเสมอ ไม่ว่าเซิร์ฟเวอร์ตั้งโซนอะไร
@@ -41,9 +38,10 @@ const bakPath = argv.find((a, i) => !a.startsWith('--') && !['--company'].includ
 const companyCode = option('--company', 'STY');
 const dryRun = flag('--dry-run');
 const keepContainer = flag('--keep-container');
+const force = flag('--force');
 
 if (!bakPath) {
-  console.error('วิธีใช้: npm run import:promaxx -- <ไฟล์.bak> [--company STY] [--dry-run] [--keep-container]');
+  console.error('วิธีใช้: npm run import:promaxx -- <ไฟล์.bak> [--company STY] [--dry-run] [--force] [--keep-container]');
   process.exit(1);
 }
 
@@ -153,7 +151,28 @@ async function readSource(query) {
 
 async function main() {
   const started = Date.now();
-  console.log(`→ นำเข้า ProMaxx เข้าบริษัท ${companyCode}${dryRun ? ' (ทดลอง ไม่บันทึก)' : ''}`);
+  console.log(`→ ย้ายข้อมูลจาก ProMaxx เข้าบริษัท ${companyCode}${dryRun ? ' (ทดลอง ไม่บันทึก)' : ''}`);
+
+  // กันรันซ้ำโดยไม่ตั้งใจ — รอบที่สองจะทับสิ่งที่แก้ในระบบนี้ไปแล้ว
+  if (!dryRun && !force) {
+    const probe = new pg.Client({ connectionString: pgConnectionString(), ssl: sslOptions(), connectionTimeoutMillis: 20_000 });
+    await probe.connect();
+    try {
+      const { rows } = await probe.query(
+        `SELECT count(*)::int AS n FROM inventory_items i JOIN companies c ON c.id = i."companyId"
+          WHERE c.code = $1 AND i."sourceSystem" = $2`,
+        [companyCode, SOURCE]
+      );
+      if (rows[0].n > 0) {
+        throw new Error(
+          `บริษัท ${companyCode} ย้ายข้อมูลจาก ProMaxx ไปแล้ว (${rows[0].n} สินค้า) — การรันซ้ำจะทับชื่อ ราคา ต้นทุน และข้อมูลลูกค้าที่แก้ในระบบนี้\n` +
+            '  ถ้าตั้งใจจริง (เช่น ยังไม่เริ่มใช้งาน) สั่งใหม่พร้อม --force'
+        );
+      }
+    } finally {
+      await probe.end();
+    }
+  }
 
   const source = await openProMaxx(bakPath, { keep: keepContainer });
   let src;
@@ -182,8 +201,6 @@ async function main() {
   await client.connect();
 
   const counts = {};
-  let status = 'success';
-  let errorMessage = null;
   let companyId;
   try {
     const company = await client.query('SELECT id, name FROM companies WHERE code = $1', [companyCode]);
@@ -324,14 +341,6 @@ async function main() {
     );
     counts.items = itemIds.size;
 
-    // สินค้าที่เคยมาจาก ProMaxx แต่ไม่อยู่ในไฟล์ล่าสุดแล้ว → ปิด ไม่ลบ
-    const gone = await client.query(
-      `UPDATE inventory_items SET "isActive" = false, "updatedAt" = now()
-        WHERE "companyId" = $1 AND "sourceSystem" = $2 AND "isActive" AND NOT ("sourceRef" = ANY($3::text[]))`,
-      [companyId, SOURCE, [...itemIds.keys()]]
-    );
-    counts.itemsDeactivated = gone.rowCount;
-
     // ---- 4. บาร์โค้ด ----------------------------------------------------
     const barcodeMap = new Map();
     for (const b of src.barcodes) {
@@ -373,18 +382,15 @@ async function main() {
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    status = 'failed';
-    errorMessage = err.message;
     throw err;
   } finally {
-    if (companyId) await writeSyncLog(client, companyId, { status, counts, errorMessage, durationMs: Date.now() - started }).catch((e) => console.warn(`  บันทึก log ไม่สำเร็จ: ${e.message}`));
     await client.end();
   }
 
   console.log('\n  ผลการนำเข้า');
   console.log(`    กลุ่มสินค้า        ${counts.groups}`);
   console.log(`    คู่ค้า              ${counts.partners}  (ที่อยู่ ${counts.addresses})`);
-  console.log(`    สินค้า             ${counts.items}${counts.itemsDeactivated ? `  (ปิดที่หายจาก ProMaxx ${counts.itemsDeactivated})` : ''}`);
+  console.log(`    สินค้า             ${counts.items}`);
   console.log(`    บาร์โค้ด           ${counts.barcodes}`);
   console.log(`    ราคาล่าสุดต่อลูกค้า ${counts.lastPrices}`);
   console.log(`\n✓ เสร็จใน ${((Date.now() - started) / 1000).toFixed(1)} วินาที — ตรวจยอดด้วย npm run check:promaxx -- ${bakPath}`);
@@ -415,23 +421,6 @@ async function adoptExisting(client, table, companyId, rows, naturalKey) {
     params
   );
   if (res.rowCount) console.log(`  ผูก ${res.rowCount} แถวที่มีอยู่แล้วใน ${table} (${keyCols}) เข้ากับ ProMaxx`);
-}
-
-/** บันทึกผลลง integration_sync_logs ผ่าน external_systems slug "promaxx" */
-async function writeSyncLog(client, companyId, { status, counts, errorMessage, durationMs }) {
-  const sys = await client.query(
-    `INSERT INTO external_systems (id, "companyId", slug, name, mode, "authType", "isActive", "lastSyncAt", "lastSyncStatus", "updatedAt")
-     VALUES ($1, $2, 'promaxx', 'ProMaxx (ไฟล์สำรอง .bak)', 'file', 'none', true, now(), $3, now())
-     ON CONFLICT ("companyId", slug) DO UPDATE SET "lastSyncAt" = now(), "lastSyncStatus" = EXCLUDED."lastSyncStatus", "updatedAt" = now()
-     RETURNING id`,
-    [randomUUID(), companyId, status]
-  );
-  const total = Object.values(counts).reduce((s, n) => s + (Number(n) || 0), 0);
-  await client.query(
-    `INSERT INTO integration_sync_logs (id, "systemId", resource, status, "recordCount", "durationMs", "errorMessage")
-     VALUES ($1, $2, 'master', $3, $4, $5, $6)`,
-    [randomUUID(), sys.rows[0].id, status, total, durationMs, errorMessage ?? (status === 'success' ? JSON.stringify(counts) : null)]
-  );
 }
 
 main()

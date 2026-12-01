@@ -241,12 +241,6 @@ model Company {
   taxInvoicePrefix       String  @default("TIV") @db.VarChar(10)
   /// true = ใช้ปี พ.ศ. ในเลขที่เอกสาร (QT-2569-0001), false = ค.ศ.
   numberUsesBuddhistYear Boolean @default(true)
-  /// standard = QT-2569-0001 · promaxx = ORNM69110001 (คำนำหน้า + ปป + ดด + เลขรันรายเดือน)
-  /// ร้าน STY ใช้ promaxx เพื่อให้เลขใบต่อจาก ProMaxx ได้ตอนตัดระบบ
-  docNumberStyle         String  @default("standard") @db.VarChar(10)
-  /// เปิดขายจริงที่หน้า POS แล้วหรือยัง — ช่วงที่ ProMaxx ยังเป็นระบบหลักต้องปิดไว้
-  /// กันบิลเดียวกันถูกออกสองระบบ (สต็อกและภาษีจะซ้ำ) ฐานข้อมูลสำหรับฝึกเปิดไว้ได้
-  posLive                Boolean @default(false)
 
   // ---- ข้อความมาตรฐานท้ายเอกสาร ----
   quotationTerms  String? @db.Text // เงื่อนไขการเสนอราคา
@@ -2604,8 +2598,6 @@ model SalesDocument {
   // ---- ร้าน STY (POS) ----
   /// คู่ค้าที่ผูกกับบิล (ชื่อ/ที่อยู่บนบิลยังเป็น snapshot ด้านบน)
   partnerId    String? @db.Uuid
-  /// คำนำหน้าแบบ ProMaxx เช่น ORNM ORVM ORNC ORVC
-  docPrefix    String? @db.VarChar(10)
   /// ตัดสต็อกแล้ว (สร้าง StockMovement ของทุกบรรทัดแล้ว)
   stockPosted  Boolean @default(false)
   /// ที่มาของรายการ: manual | catering (หม้อโปรด) | van (thenext vip)

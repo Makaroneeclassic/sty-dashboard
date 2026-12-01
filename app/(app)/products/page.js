@@ -24,7 +24,7 @@ export default async function ProductsPage({ searchParams }) {
     ...(groupId ? { group: { OR: [{ id: groupId }, { parentId: groupId }] } } : {}),
   };
 
-  const [items, total, allCount, noPrice, groups, lastSync] = await Promise.all([
+  const [items, total, allCount, noPrice, groups] = await Promise.all([
     prisma.inventoryItem.findMany({
       where,
       include: {
@@ -44,17 +44,13 @@ export default async function ProductsPage({ searchParams }) {
       select: { id: true, name: true, codePrefix: true, children: { select: { id: true, name: true }, orderBy: { sortOrder: 'asc' } } },
       orderBy: { name: 'asc' },
     }),
-    prisma.externalSystem.findFirst({
-      where: { ...scope, slug: 'promaxx' },
-      select: { lastSyncAt: true, lastSyncStatus: true },
-    }),
   ]);
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="สินค้า / บาร์โค้ด"
-        description="ยิงบาร์โค้ดหรือพิมพ์ชื่อ/รหัสเพื่อค้นสินค้า — ข้อมูลซิงค์จาก ProMaxx"
+        description="ยิงบาร์โค้ดหรือพิมพ์ชื่อ/รหัสเพื่อค้นสินค้า"
       />
 
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-3">
@@ -67,11 +63,10 @@ export default async function ProductsPage({ searchParams }) {
           tone={noPrice > 0 ? 'warn' : 'ok'}
         />
         <Stat
-          label="ซิงค์ ProMaxx ล่าสุด"
-          value={lastSync?.lastSyncAt ? new Date(lastSync.lastSyncAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }) : 'ยังไม่เคย'}
-          sub={lastSync?.lastSyncStatus === 'failed' ? 'รอบล่าสุดล้มเหลว' : undefined}
-          icon="RefreshCw"
-          tone={lastSync?.lastSyncStatus === 'failed' ? 'danger' : 'brand'}
+          label="กลุ่ม / ผู้จำหน่าย"
+          value={groups.length.toLocaleString('th-TH')}
+          sub={`${groups.reduce((n, g) => n + g.children.length, 0).toLocaleString('th-TH')} กลุ่มย่อย`}
+          icon="FolderTree"
         />
       </div>
 

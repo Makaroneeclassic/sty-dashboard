@@ -4,7 +4,7 @@
  *   npm run db:seed:sty
  *
  * ต่างจาก scripts/seed.mjs (ข้อมูลตัวอย่างของระบบเดิม) ตรงที่ไม่สร้างข้อมูลปลอมเลย
- * สร้างแค่สิ่งที่ต้องมีก่อนนำเข้าข้อมูลจาก ProMaxx ได้:
+ * สร้างแค่สิ่งที่ต้องมีก่อนย้ายข้อมูลเก่าจาก ProMaxx เข้ามา:
  *   1. บริษัท STY แถวเดียว (ข้อมูลหัวเอกสารตาม COMPANY/BRANCH ใน ProMaxx)
  *   2. บัญชีเจ้าของระบบ (owner) สำหรับล็อกอินครั้งแรก
  *
@@ -36,17 +36,13 @@ const STY_COMPANY = {
   province: 'สุราษฎร์ธานี',
   postalCode: '84000',
   phone: '082-6162974',
-  // ออกใบกำกับภาษี (ORVM) และรับใบกำกับภาษีซื้อ (IRVC/IVVS) อยู่แล้วใน ProMaxx
+  // บริษัทจด VAT — ออกใบกำกับภาษีขายและรับใบกำกับภาษีซื้อ
   vatRegistered: true,
   vatRate: 7,
   // ราคาขายใน ProMaxx เป็นราคารวม VAT (ราคาป้ายหน้าร้าน)
   priceIncludesVat: true,
   // ร้านเปิดทุกวันยกเว้นอาทิตย์ — แก้ได้ในหน้าตั้งค่าบริษัท
   weeklyDaysOff: [0],
-  // เลขบิลแบบ ProMaxx (ORNM69110001) — ต่อเลขเดิมได้ตอนตัดระบบ
-  docNumberStyle: 'promaxx',
-  // ปิดการขายจริงไว้จนถึงวันตัดระบบ (เปิดที่หน้า POS) — ฐานสำหรับฝึกเปิดได้เลย
-  posLive: false,
   // ข้อความท้ายบิลตาม BRANCH.COMMENTS ของ ProMaxx
   paymentNote:
     'กรุณาตรวจเช็คสินค้าก่อนออกจากร้าน\nสินค้าผิดรุ่นเปลี่ยน/คืนสินค้าภายใน 3 วัน\nสินค้าสภาพสมบูรณ์/ไม่ตัดต่อดัดแปลง/ไม่ทดลองใช้สินค้า',
@@ -61,11 +57,6 @@ async function main() {
     existing ??
     (await prisma.company.create({ data: STY_COMPANY }));
   console.log(existing ? `= บริษัท ${company.code} มีอยู่แล้ว (ไม่ทับ)` : `+ สร้างบริษัท ${company.code}`);
-  // ฐานที่ seed ไว้ก่อนมีตัวเลือกนี้ — ตั้งรูปแบบเลขบิลให้ (ไม่มีหน้าจอให้ตั้งเอง)
-  if (existing && existing.docNumberStyle !== 'promaxx') {
-    await prisma.company.update({ where: { id: existing.id }, data: { docNumberStyle: 'promaxx' } });
-    console.log('  ตั้งเลขบิลเป็นแบบ ProMaxx');
-  }
 
   // ระบบนี้ใช้บริษัทเดียว — บริษัทอื่นที่ค้างจากระบบเดิมปิดไว้ ไม่ลบ (มีเอกสารผูกอยู่)
   const others = await prisma.company.updateMany({

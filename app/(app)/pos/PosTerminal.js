@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import {
-  Banknote, CircleCheckBig, LoaderCircle, Lock, Minus, Plus, Printer, ScanBarcode, Search, Trash2, UserRound, X,
+  Banknote, CircleCheckBig, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, UserRound, X,
 } from 'lucide-react';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { printHtml } from '@/components/printFrame';
@@ -26,11 +26,10 @@ const AUTO_PRINT_KEY = 'sty.pos.autoPrint';
 const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 let lineSeq = 0;
 
-export default function PosTerminal({ company, cashierName, canToggleLive, canCreatePartner, showCost }) {
-  const [live, setLive] = useState(company.posLive);
+export default function PosTerminal({ company, cashierName, canCreatePartner, showCost }) {
   const [lines, setLines] = useState([]);
   const [partner, setPartner] = useState(null);
-  const [billType, setBillType] = useState('ORNM');
+  const [billType, setBillType] = useState('receipt');
   const [billDiscount, setBillDiscount] = useState('');
   const [method, setMethod] = useState('cash');
   const [received, setReceived] = useState('');
@@ -148,7 +147,6 @@ export default function PosTerminal({ company, cashierName, canToggleLive, canCr
   const missingTax = bill.tax ? taxInvoiceMissing({ customerName: customer.name, customerTaxId: customer.taxId, customerAddress: customer.address }) : [];
 
   const blockers = [];
-  if (!live) blockers.push('ยังไม่เปิดขายจริง');
   if (!lines.length) blockers.push('ยังไม่มีสินค้า');
   if (lines.some((l) => !(l.unitPrice > 0))) blockers.push('มีรายการที่ยังไม่ใส่ราคา');
   if (bill.credit && !partner) blockers.push('ขายเชื่อต้องเลือกลูกค้า');
@@ -183,7 +181,7 @@ export default function PosTerminal({ company, cashierName, canToggleLive, canCr
       setBillDiscount('');
       setReceived('');
       setPartner(null);
-      setBillType('ORNM');
+      setBillType('receipt');
       loadRecent();
     } catch (err) {
       toast.error(err.message);
@@ -225,10 +223,6 @@ export default function PosTerminal({ company, cashierName, canToggleLive, canCr
 
   return (
     <div className="space-y-4">
-      {!live ? (
-        <LiveBanner canToggle={canToggleLive} onChange={setLive} />
-      ) : null}
-
       <div className="grid gap-4 xl:grid-cols-[1fr_24rem]">
         {/* ---------------- ซ้าย: สินค้า ---------------- */}
         <div className="space-y-4 min-w-0">
@@ -355,13 +349,13 @@ export default function PosTerminal({ company, cashierName, canToggleLive, canCr
                   .filter((b) => !b.tax || company.vatRegistered)
                   .map((b) => (
                     <button
-                      key={b.prefix}
+                      key={b.docType}
                       type="button"
-                      className={`btn btn-sm h-auto py-1.5 flex-col items-start ${billType === b.prefix ? 'btn-primary' : 'btn-ghost border border-[var(--color-line)]'}`}
-                      onClick={() => setBillType(b.prefix)}
+                      className={`btn btn-sm h-auto py-1.5 flex-col items-start ${billType === b.docType ? 'btn-primary' : 'btn-ghost border border-[var(--color-line)]'}`}
+                      onClick={() => setBillType(b.docType)}
                     >
-                      <span className="tnum text-[10px] opacity-80">{b.prefix}</span>
                       <span className="text-xs">{b.label}</span>
+                      <span className="text-[10px] opacity-80">{b.hint}</span>
                     </button>
                   ))}
               </div>
@@ -472,7 +466,7 @@ export default function PosTerminal({ company, cashierName, canToggleLive, canCr
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onClick={() => setResult(null)}>
           <div className="w-full max-w-sm rounded-2xl bg-[var(--color-surface)] shadow-xl p-6 text-center space-y-3" onClick={(e) => e.stopPropagation()}>
             <CircleCheckBig size={40} className="mx-auto text-[var(--color-ok)]" />
-            <div className="text-sm text-[var(--color-ink-muted)]">{POS_BILL_TYPES[result.doc.docPrefix]?.title}</div>
+            <div className="text-sm text-[var(--color-ink-muted)]">{POS_BILL_TYPES[result.doc.docType]?.title}</div>
             <div className="text-xl font-semibold tnum">{result.doc.docNumber}</div>
             <div className="text-sm tnum">ยอด {money(result.doc.grandTotal)}</div>
             {Number(result.change) > 0 ? <div className="text-3xl font-bold tnum">ทอน {money(result.change)}</div> : null}
@@ -504,45 +498,6 @@ function Row({ label, value, muted }) {
     <div className={`flex justify-between gap-2 ${muted ? 'text-xs text-[var(--color-ink-muted)]' : ''}`}>
       <dt>{label}</dt>
       <dd>{value}</dd>
-    </div>
-  );
-}
-
-function LiveBanner({ canToggle, onChange }) {
-  const [armed, setArmed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  async function enable() {
-    if (!armed) {
-      setArmed(true);
-      return;
-    }
-    setBusy(true);
-    try {
-      await apiJson(await fetch('/api/pos/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ posLive: true }) }));
-      toast.success('เปิดขายจริงแล้ว');
-      onChange(true);
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setBusy(false);
-      setArmed(false);
-    }
-  }
-  return (
-    <div className="rounded-xl border border-[var(--color-warn)]/50 bg-[var(--color-warn-soft)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
-      <div className="flex items-start gap-2">
-        <Lock size={16} className="mt-0.5 shrink-0" />
-        <div>
-          <b>ยังไม่เปิดขายจริง</b> — ช่วงที่ ProMaxx ยังเป็นระบบหลัก ให้ออกบิลที่ ProMaxx เท่านั้น (บิลเดียวกันออกสองระบบ สต็อกและภาษีจะซ้ำ)
-          <br />
-          ยิงสินค้าและดูยอดได้ตามปกติ ส่วนการฝึกออกบิลให้ใช้ฐานข้อมูลสำหรับฝึก
-        </div>
-      </div>
-      {canToggle ? (
-        <button type="button" className={`btn btn-sm ${armed ? 'btn-danger' : 'btn-secondary'}`} onClick={enable} disabled={busy}>
-          {armed ? 'ยืนยัน: ตัดระบบแล้ว เปิดขายจริง' : 'เปิดขายจริง (วันตัดระบบ)'}
-        </button>
-      ) : null}
     </div>
   );
 }

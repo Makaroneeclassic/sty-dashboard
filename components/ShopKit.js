@@ -146,17 +146,6 @@ export function Field({ label, hint, children, className = '' }) {
   );
 }
 
-/** ป้ายบอกว่าแถวนี้ซิงค์มาจากระบบอื่น และจะถูกทับตอนซิงค์รอบถัดไป */
-export function SyncedNotice({ source }) {
-  if (!source) return null;
-  return (
-    <div className="rounded-lg border border-[var(--color-warn)]/40 bg-[var(--color-warn-soft)] px-3 py-2 text-xs text-[var(--color-ink)]">
-      ข้อมูลนี้ซิงค์มาจาก <b>{source}</b> ทุกคืน — ระหว่างที่ {source} ยังเป็นระบบหลัก ให้แก้ที่ {source}
-      เพราะค่าที่แก้ที่นี่จะถูกทับในการซิงค์รอบถัดไป
-    </div>
-  );
-}
-
 /** อ่าน error จาก API แบบเดียวกันทุกที่ */
 export async function apiJson(res) {
   const data = await res.json().catch(() => ({}));
