@@ -16,3 +16,6 @@ next-env.d.ts
 # ไฟล์ลับ / dump ฐานข้อมูล — ห้ามขึ้น git
 .env.backup*
 /backups/
+# ไฟล์สำรอง ProMaxx — ฐานข้อมูลลูกค้า/บิลทั้งร้าน ห้ามขึ้น git
+*.bak
+*.fdb
