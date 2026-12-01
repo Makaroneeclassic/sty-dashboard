@@ -548,6 +548,9 @@ model Employee {
   /// ไม่ต้องลงเวลาเข้า–ออกงาน — เช่น ผู้บริหาร · พนักงานขาย/งานนอกสถานที่ · ทำงานจากบ้าน
   /// ไม่นับเป็นคนที่ "ยังไม่เช็คอิน" และหน้าแรกไม่ขึ้นแผงเช็คอินให้ ยังลงเวลาเองได้ถ้าต้องการ
   attendanceExempt     Boolean  @default(false)
+  /// รหัสพนักงานในเครื่องสแกนนิ้ว (ZKTeco LX50) — ใช้จับคู่ไฟล์บันทึกเวลากับพนักงาน
+  /// ไม่ซ้ำกันในบริษัท (ตรวจในโค้ดที่ /api/attendance/device-import)
+  deviceUserId         String?  @db.VarChar(20)
   bankName             String?  @db.VarChar(80)
   bankAccount          String?  @db.VarChar(255) // เข้ารหัส
   phone                String?  @db.VarChar(50)
@@ -613,6 +616,7 @@ model Employee {
   @@unique([companyId, employeeCode])
   @@index([companyId])
   @@index([departmentId])
+  @@index([companyId, deviceUserId])
   @@map("employees")
 }
 

@@ -9,6 +9,7 @@ import { PageHeader, Stat } from '@/components/ui';
 import ExportButton from '@/components/ExportButton';
 import CheckInPanel from './CheckInPanel';
 import AttendanceHistory from './AttendanceHistory';
+import DeviceImport from './DeviceImport';
 
 /** YYYY-MM-DD สำหรับส่งเป็นช่วงวันที่ให้ปุ่มดาวน์โหลด */
 const toISO = (d) => new Date(d).toISOString().slice(0, 10);
@@ -110,6 +111,9 @@ export default async function AttendancePage({ searchParams }) {
           tone={summary.openDays > 0 ? 'warn' : undefined}
         />
       </div>
+
+      {/* ร้าน STY ลงเวลาด้วยเครื่องสแกนนิ้ว ZKTeco LX50 — ฝ่ายบุคคลนำไฟล์จากเครื่องเข้ามาที่นี่ */}
+      {can(session, 'attendance.manage') ? <DeviceImport /> : null}
 
       <AttendanceHistory
         rows={serialise(rows)}
