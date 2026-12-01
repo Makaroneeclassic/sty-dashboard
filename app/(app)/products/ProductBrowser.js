@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { Barcode, LoaderCircle, Plus, ScanBarcode, Trash2 } from 'lucide-react';
 import { formatBaht } from '@/lib/thai';
 import { syncedFrom, TAX_TYPES } from '@/lib/shop';
+import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { Dialog, Field, SearchBox, ServerPager, SyncedNotice, apiJson, useQueryUpdater } from '@/components/ShopKit';
 
 /**
@@ -120,10 +121,9 @@ function ScanBar({ onFound, onFallbackSearch }) {
     inputRef.current?.focus();
   }, []);
 
-  async function scan(e) {
-    e.preventDefault();
-    const text = code.trim();
-    if (!text) return;
+  async function lookup(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text || busy) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/products/lookup?code=${encodeURIComponent(text)}`);
@@ -143,6 +143,14 @@ function ScanBar({ onFound, onFallbackSearch }) {
     }
   }
 
+  // เครื่องที่ไม่ส่ง Enter ต่อท้าย และการยิงตอนที่ไม่ได้คลิกช่องนี้ไว้
+  useBarcodeScanner({ onScan: lookup, inputRef });
+
+  function scan(e) {
+    e.preventDefault();
+    lookup(code);
+  }
+
   return (
     <form onSubmit={scan} className="card">
       <div className="card-body flex flex-wrap items-center gap-3">
@@ -152,7 +160,7 @@ function ScanBar({ onFound, onFallbackSearch }) {
         <input
           ref={inputRef}
           className="input h-11 flex-1 min-w-[14rem] text-lg tnum"
-          placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัสสินค้าแล้วกด Enter"
+          placeholder="ยิงบาร์โค้ดได้เลย หรือพิมพ์รหัสสินค้าแล้วกด Enter"
           value={code}
           onChange={(e) => setCode(e.target.value)}
           autoComplete="off"
