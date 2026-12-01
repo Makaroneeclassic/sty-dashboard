@@ -1,0 +1,1823 @@
+<title>Office Multi-Business System</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  /* ── tokens ─────────────────────────────────────────────────────────────
+     Cool-biased neutrals pulled toward the navy accent, so nothing on the
+     page reads as a default grey. Semantic colours (done / partial / next)
+     are a separate axis from the accent and never stand in for it.        */
+  :root {
+    --ground:    #f6f7fa;
+    --surface:   #ffffff;
+    --surface-2: #eef1f7;
+    --rule:      #dde3ed;
+    --rule-soft: #e8ecf4;
+
+    --ink:   #0f1729;
+    --ink-2: #46536b;
+    --ink-3: #8792a8;
+
+    --accent:      #1e3a8a;
+    --accent-lift: #3b6fd4;
+    --accent-wash: #e8eefb;
+
+    --done:    #146c43;
+    --partial: #a15c07;
+    --next:    #5b6478;
+    --alert:   #b02a37;
+
+    --done-wash:    #e7f4ec;
+    --partial-wash: #fbf1e2;
+    --next-wash:    #eceff4;
+
+    --display: 'IBM Plex Sans Thai', 'Segoe UI', system-ui, sans-serif;
+    --body:    'Noto Sans Thai', 'IBM Plex Sans Thai', system-ui, sans-serif;
+    --mono:    'IBM Plex Mono', ui-monospace, 'Cascadia Mono', monospace;
+
+    --measure: 74ch;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground:    #0b111e;
+      --surface:   #131c2e;
+      --surface-2: #1b2740;
+      --rule:      #263553;
+      --rule-soft: #1e2a44;
+
+      --ink:   #e4eaf6;
+      --ink-2: #9fadc5;
+      --ink-3: #6c7b96;
+
+      --accent:      #7fa6f0;
+      --accent-lift: #a6c2f7;
+      --accent-wash: #16244a;
+
+      --done:    #5fd39b;
+      --partial: #e6ab5c;
+      --next:    #93a0b8;
+      --alert:   #f18f9a;
+
+      --done-wash:    #0f2a1e;
+      --partial-wash: #2c2011;
+      --next-wash:    #1a2338;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground:    #0b111e;
+    --surface:   #131c2e;
+    --surface-2: #1b2740;
+    --rule:      #263553;
+    --rule-soft: #1e2a44;
+    --ink:   #e4eaf6;
+    --ink-2: #9fadc5;
+    --ink-3: #6c7b96;
+    --accent:      #7fa6f0;
+    --accent-lift: #a6c2f7;
+    --accent-wash: #16244a;
+    --done:    #5fd39b;
+    --partial: #e6ab5c;
+    --next:    #93a0b8;
+    --alert:   #f18f9a;
+    --done-wash:    #0f2a1e;
+    --partial-wash: #2c2011;
+    --next-wash:    #1a2338;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--body);
+    font-size: 15px;
+    line-height: 1.72;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tnum, td.n, th.n { font-variant-numeric: tabular-nums; }
+
+  /* ── shell ───────────────────────────────────────────────────────────── */
+  .shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 clamp(1.25rem, 4vw, 3rem) 6rem;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 3rem;
+  }
+
+  @media (min-width: 1024px) {
+    .layout { grid-template-columns: 190px minmax(0, 1fr); gap: 4rem; }
+  }
+
+  /* ── masthead ────────────────────────────────────────────────────────── */
+  .masthead {
+    padding: clamp(3rem, 7vw, 5.5rem) 0 2.75rem;
+    border-bottom: 2px solid var(--ink);
+  }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 1rem;
+  }
+
+  h1 {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: clamp(2rem, 5.5vw, 3.1rem);
+    line-height: 1.14;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+    margin: 0 0 1rem;
+  }
+
+  .standfirst {
+    max-width: 62ch;
+    font-size: clamp(1rem, 1.6vw, 1.115rem);
+    color: var(--ink-2);
+    margin: 0;
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 2.5rem;
+    margin-top: 2.25rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--rule);
+  }
+
+  .fact { padding: 0.35rem 0; }
+
+  .fact dt {
+    font-family: var(--mono);
+    font-size: 0.66rem;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .fact dd {
+    margin: 0.15rem 0 0;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 0.98rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── section rail ────────────────────────────────────────────────────── */
+  .rail { display: none; }
+
+  @media (min-width: 1024px) {
+    .rail {
+      display: block;
+      position: sticky;
+      top: 2.5rem;
+      align-self: start;
+      padding-top: 3.5rem;
+    }
+  }
+
+  .rail ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    border-left: 1px solid var(--rule);
+  }
+
+  .rail a {
+    display: block;
+    padding: 0.3rem 0 0.3rem 0.9rem;
+    margin-left: -1px;
+    border-left: 2px solid transparent;
+    font-family: var(--display);
+    font-size: 0.845rem;
+    color: var(--ink-2);
+    text-decoration: none;
+    transition: color 0.15s, border-color 0.15s;
+  }
+
+  .rail a:hover,
+  .rail a:focus-visible { color: var(--accent); border-left-color: var(--accent); }
+
+  /* ── sections ────────────────────────────────────────────────────────── */
+  section { padding-top: 3.5rem; scroll-margin-top: 2rem; }
+
+  h2 {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: clamp(1.32rem, 2.6vw, 1.62rem);
+    letter-spacing: -0.012em;
+    line-height: 1.28;
+    text-wrap: balance;
+    margin: 0 0 0.4rem;
+  }
+
+  h3 {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 1.03rem;
+    margin: 2.25rem 0 0.6rem;
+  }
+
+  .lede { max-width: var(--measure); color: var(--ink-2); margin: 0 0 1.6rem; }
+  p { max-width: var(--measure); margin: 0 0 1.05rem; }
+  p:last-child { margin-bottom: 0; }
+
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.855em;
+    background: var(--surface-2);
+    border: 1px solid var(--rule-soft);
+    border-radius: 3px;
+    padding: 0.06em 0.34em;
+  }
+
+  strong { font-weight: 600; }
+
+  /* ── data slabs ──────────────────────────────────────────────────────── */
+  .slab {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    overflow: hidden;
+    margin: 1.6rem 0;
+  }
+
+  .slab-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.7rem 1.1rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .slab-head h4 {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 0.9rem;
+    margin: 0;
+  }
+
+  .slab-head span {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--ink-3);
+  }
+
+  .scroller { overflow-x: auto; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+
+  th {
+    text-align: left;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    padding: 0.7rem 1.1rem;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 0.68rem 1.1rem;
+    border-bottom: 1px solid var(--rule-soft);
+    vertical-align: top;
+  }
+
+  tr:last-child td { border-bottom: none; }
+  td.n, th.n { text-align: right; }
+  td.mono { font-family: var(--mono); font-size: 0.8rem; color: var(--ink-2); }
+  .muted { color: var(--ink-2); }
+
+  /* ── status: stripe + chip, so state reads before the words ─────────── */
+  .status-row td:first-child {
+    border-left: 3px solid var(--stripe, var(--rule));
+    padding-left: 1rem;
+  }
+  .status-row.is-done    { --stripe: var(--done); }
+  .status-row.is-partial { --stripe: var(--partial); }
+  .status-row.is-next    { --stripe: var(--next); }
+
+  .chip {
+    display: inline-block;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 0.7rem;
+    line-height: 1.6;
+    padding: 0.08rem 0.55rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .chip-done    { background: var(--done-wash);    color: var(--done); }
+  .chip-partial { background: var(--partial-wash); color: var(--partial); }
+  .chip-next    { background: var(--next-wash);    color: var(--next); }
+  .chip-accent  { background: var(--accent-wash);  color: var(--accent); }
+
+  /* ── architecture stack ──────────────────────────────────────────────── */
+  .stack { margin: 1.75rem 0; display: flex; flex-direction: column; gap: 0; }
+
+  .tier {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 0.95rem 1.15rem;
+  }
+
+  .tier + .tier { margin-top: 1.35rem; }
+
+  .tier-label {
+    font-family: var(--mono);
+    font-size: 0.655rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 0.6rem;
+  }
+
+  .tier-body { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+  .node {
+    font-family: var(--display);
+    font-size: 0.82rem;
+    font-weight: 500;
+    padding: 0.28rem 0.6rem;
+    background: var(--surface-2);
+    border: 1px solid var(--rule-soft);
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+  .node-accent { background: var(--accent-wash); border-color: transparent; color: var(--accent); }
+
+  /* hairline connector between tiers */
+  .link {
+    height: 1.35rem;
+    margin: -1.35rem 0 0;
+    position: relative;
+  }
+  .link::before {
+    content: "";
+    position: absolute;
+    left: 2rem;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--rule);
+  }
+  .link::after {
+    content: "";
+    position: absolute;
+    left: 1.72rem;
+    bottom: 0;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid var(--rule);
+  }
+
+  /* ── สามช่องเทียบกัน — ใช้เมื่อเนื้อหาเป็นย่อหน้าสั้น ๆ ที่ตารางทำให้อ่านยากกว่า ── */
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1rem;
+    margin: 1.4rem 0;
+  }
+  .tile {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 1rem 1.1rem;
+  }
+  .tile p { margin: 0.5rem 0 0; font-size: 0.86rem; color: var(--ink-2); }
+
+  /* ── callout ─────────────────────────────────────────────────────────── */
+  .callout {
+    max-width: var(--measure);
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--accent);
+    border-radius: 0 4px 4px 0;
+    padding: 1rem 1.2rem;
+    margin: 1.6rem 0;
+  }
+  .callout p { margin-bottom: 0.6rem; }
+  .callout p:last-child { margin-bottom: 0; }
+  .callout .kicker {
+    font-family: var(--mono);
+    font-size: 0.66rem;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--accent);
+    display: block;
+    margin-bottom: 0.35rem;
+  }
+
+  ul.plain { max-width: var(--measure); margin: 0 0 1.05rem; padding-left: 1.15rem; }
+  ul.plain li { margin-bottom: 0.32rem; }
+
+  /* ── palette swatches ────────────────────────────────────────────────── */
+  .swatches { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 1.3rem 0; }
+  .sw { display: flex; align-items: center; gap: 0.5rem; font-family: var(--mono); font-size: 0.72rem; color: var(--ink-2); }
+  .sw i { width: 1.6rem; height: 1.6rem; border-radius: 3px; border: 1px solid var(--rule); display: block; }
+
+  footer {
+    margin-top: 5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--rule);
+    font-size: 0.83rem;
+    color: var(--ink-3);
+    max-width: var(--measure);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+    html { scroll-behavior: auto; }
+  }
+  html { scroll-behavior: smooth; }
+</style>
+
+<div class="shell">
+
+  <header class="masthead">
+    <p class="eyebrow">System design · อัปเดต 20 สิงหาคม 2569 · ครบเฟส 1–3</p>
+    <h1>ระบบหลังบ้านจัดการธุรกิจหลายบริษัท</h1>
+    <p class="standfirst">
+      ออกแบบและวางโครงระบบตามเอกสาร v1.2 บน PostgreSQL 18 —
+      วันลา–ปฏิทิน–ฝ่ายตัดต่อ · ใบเสนอราคาที่ลูกค้าเซ็นรับออนไลน์ได้ · ใบกำกับภาษีที่เปิด/ปิด VAT
+      ต่อบริษัท · OT ที่ตัดรอบวันที่ 25 แล้วไหลเข้าเงินเดือน · ใบขอซื้อ ·
+      <strong>เงินทดรองจ่ายที่เคลียร์บิลและกระทบยอดส่วนต่างได้เอง</strong> · คลังสินค้า ·
+      จองสถานที่ · เอเจนซี่ · ผู้ช่วย AI ที่ตอบได้ทุกเรื่อง
+      โดย<strong>ยกธุรกิจรถตู้และหม้อโปรดเข้ามารวมในฐานข้อมูลเดียว</strong>
+      และวางโครงให้เปิดธุรกิจใหม่ได้โดยไม่ต้องรื้อระบบ
+    </p>
+
+    <dl class="facts">
+      <div class="fact"><dt>Database</dt><dd>PostgreSQL 18 · DigitalOcean</dd></div>
+      <div class="fact"><dt>Tables</dt><dd>81 ตาราง · 17 enum</dd></div>
+      <div class="fact"><dt>Stack</dt><dd>Next.js 16 · Prisma 7</dd></div>
+      <div class="fact"><dt>Roles</dt><dd>เจ้าของ / บริหาร / แอดมิน / พนักงาน</dd></div>
+      <div class="fact"><dt>ธุรกิจในฐานเดียว</dt><dd>หลังบ้าน · รถตู้ · หม้อโปรด</dd></div>
+      <div class="fact"><dt>ทดสอบอัตโนมัติ</dt><dd>164 รายการ ผ่านทั้งหมด</dd></div>
+    </dl>
+  </header>
+
+  <div class="layout">
+    <nav class="rail" aria-label="สารบัญ">
+      <ol>
+        <li><a href="#overview">สิ่งที่ส่งมอบ</a></li>
+        <li><a href="#consolidation">รวมฐานข้อมูล</a></li>
+        <li><a href="#extensible">รองรับธุรกิจใหม่</a></li>
+        <li><a href="#deltas">ส่วนที่ปรับจากเอกสาร</a></li>
+        <li><a href="#architecture">สถาปัตยกรรม</a></li>
+        <li><a href="#data">ฐานข้อมูล</a></li>
+        <li><a href="#rbac">สิทธิ์ 4 ระดับ</a></li>
+        <li><a href="#modules">โมดูลและสถานะ</a></li>
+        <li><a href="#sales">ใบเสนอราคา + ใบกำกับภาษี</a></li>
+        <li><a href="#payroll">OT + เงินเดือน</a></li>
+        <li><a href="#purchase">ใบขอซื้อ</a></li>
+        <li><a href="#advance">เงินทดรองจ่าย</a></li>
+        <li><a href="#ops">คลัง · สถานที่ · เอเจนซี่</a></li>
+        <li><a href="#leave">วันลาและปฏิทิน</a></li>
+        <li><a href="#ai">ผู้ช่วย AI</a></li>
+        <li><a href="#integration">หม้อโปรด + thenext vip</a></li>
+        <li><a href="#ui">ระบบดีไซน์ UI</a></li>
+        <li><a href="#next">ขั้นตอนถัดไป</a></li>
+      </ol>
+    </nav>
+
+    <main>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="overview">
+        <h2>สิ่งที่ส่งมอบ</h2>
+        <p class="lede">
+          ไม่ใช่เอกสารอย่างเดียว แต่เป็นระบบที่ต่อกับฐานข้อมูลจริงและเปิดใช้งานได้เลย
+        </p>
+
+        <p>
+          เริ่มจากฐานข้อมูลว่างเปล่า ตอนนี้เป็นระบบ 78 ตารางที่ครอบคลุมทั้งสามธุรกิจในฐานเดียว
+          พร้อมข้อมูลตั้งต้น — สองบริษัท (ตั้งใจให้บริษัทหนึ่งจด VAT อีกบริษัทไม่จด
+          เพื่อพิสูจน์ว่าสวิตช์ VAT ต่อบริษัททำงานจริง) บัญชีเจ้าของระบบ พนักงานหกคน
+          วันหยุดราชการปี 2569 และตัวอย่างใบลา OT ใบขอซื้อ ใบเสนอราคา วิดีโอ
+          มากพอให้ทุกหน้าจอมีอะไรให้ดู
+        </p>
+
+        <div class="callout">
+          <span class="kicker">ทดสอบอัตโนมัติ 41 รายการ · ผ่านทั้งหมด</span>
+          <p>
+            <strong>เอกสารขาย</strong> ออกใบเสนอราคา VAT 7% (25,000 → 26,750 ถูกต้อง) →
+            สร้างลิงก์แชร์ → ลูกค้าเปิดโดยไม่ล็อกอินได้ → เซ็นโดยไม่กรอกลายเซ็นถูกปฏิเสธ →
+            เซ็นสำเร็จ → เซ็นซ้ำได้ 409 → ระบบต้นทางขึ้น &ldquo;ลูกค้ายืนยันแล้ว&rdquo; →
+            แปลงเป็นใบเสร็จ/ใบกำกับภาษี TIV-2569-0001
+          </p>
+          <p>
+            <strong>OT + เงินเดือน</strong> ยื่น OT วันที่ 10 → เข้ารอบ ก.ย. · ยื่นวันที่ 28 →
+            ยกไปรอบ ต.ค. อัตโนมัติ (preroll) · พนักงานอนุมัติใบตัวเองไม่ได้ (403) →
+            แอดมินยืนยัน → คำนวณเงินเดือน ค่า OT 599.99 บาทไหลเข้าสลิปตรงยอด →
+            แอดมินปิดรอบไม่ได้ (403) → owner ปิดรอบ → ยื่น OT เข้ารอบที่ปิดแล้วถูกปฏิเสธ
+          </p>
+          <p>
+            <strong>ใบขอซื้อ</strong> สร้าง → พนักงานอนุมัติเองไม่ได้ → แอดมินอนุมัติ →
+            ถอนอนุมัติโดยไม่ใส่เหตุผลถูกปฏิเสธ → owner ถอนอนุมัติพร้อมเหตุผล → ประวัติครบ 3 เหตุการณ์
+          </p>
+          <p class="muted">
+            ทั้ง 26 หน้าจอตอบ 200 · เลขบัตรประชาชนถูกเข้ารหัสและคืนเป็น ••••••••0123 ·
+            พนักงานแก้เงินเดือนตัวเองไม่ได้ · พนักงานเข้าเอกสารขาย/เงินเดือน/ตั้งค่าบริษัทไม่ได้ (403)
+          </p>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">บัญชีเจ้าของระบบ</span>
+          <p>
+            ชื่อผู้ใช้ <code>admin</code> รหัสผ่าน <code>admin123</code> — ล็อกอินด้วยชื่อผู้ใช้
+            หรืออีเมล <code>admin@office.local</code> ก็ได้ สิทธิ์ระดับ <code>owner</code>
+            เห็นทุกบริษัท ปิดรอบเงินเดือน และถอนอนุมัติใบขอซื้อได้
+          </p>
+          <p class="muted">
+            <strong>รหัสนี้อ่อนมาก</strong> — เหมาะกับการตั้งระบบเท่านั้น ต้องเปลี่ยนก่อนเปิดใช้งานจริง
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="consolidation">
+        <h2>รวมฐานข้อมูลทั้งสามธุรกิจ</h2>
+        <p class="lede">
+          ย้ายจาก MySQL มาที่ PostgreSQL 18 บน DigitalOcean แล้วยกธุรกิจรถตู้และหม้อโปรด
+          เข้ามาอยู่ในฐานเดียวกัน
+        </p>
+
+        <h3>การแปลงชนิดข้อมูล</h3>
+        <p>
+          ทำโดยสคริปต์ <code>scripts/to-postgres.mjs</code> ที่เก็บไว้เป็นหลักฐานว่าแปลงอะไรบ้าง
+          ไม่ได้แก้ด้วยมือทีละบรรทัด — ตรวจย้อนได้ว่าไม่มีชนิดข้อมูลไหนถูกแปลงผิด
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>MySQL → PostgreSQL</h4><span>232 จุด</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>เดิม</th><th>ใหม่</th><th class="n">จำนวน</th><th>ได้อะไร</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">CHAR(36)</td><td class="mono">uuid</td><td class="n">130</td><td>เก็บ 16 ไบต์แทน 36 — index เล็กลงครึ่งหนึ่ง</td></tr>
+                <tr><td class="mono">DATETIME(3)</td><td class="mono">timestamptz(3)</td><td class="n">100</td><td>เก็บ UTC พร้อม timezone จริง ไม่ใช่เวลาลอย</td></tr>
+                <tr><td class="mono">MEDIUMTEXT</td><td class="mono">text</td><td class="n">2</td><td>PostgreSQL มี text ชนิดเดียว ไม่ต้องเลือกขนาด</td></tr>
+                <tr><td class="mono">JSON</td><td class="mono">jsonb</td><td class="n">อัตโนมัติ</td><td>query เข้าไปในโครงสร้างและทำ index ได้</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3>ยกสองธุรกิจเข้ามา</h3>
+        <div class="slab">
+          <div class="slab-head"><h4>ตารางที่เพิ่มเข้ามา</h4><span>78 ตารางรวม</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>โดเมน</th><th class="n">ตาราง</th><th>ครอบคลุมอะไร</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td>ระบบหลังบ้านกลาง</td>
+                  <td class="n">41</td>
+                  <td>HR · วันลา · OT · เงินเดือน · เอกสารขาย · ใบขอซื้อ · AI · audit</td>
+                </tr>
+                <tr>
+                  <td><strong>รถตู้ thenext vip</strong></td>
+                  <td class="n">7</td>
+                  <td class="mono">van_cars · van_drivers · van_customers · van_categories · van_bookings · van_trips · van_maintenance</td>
+                </tr>
+                <tr>
+                  <td><strong>หม้อโปรด catering</strong></td>
+                  <td class="n">30</td>
+                  <td class="mono">ลูกค้า+ที่อยู่ · ผู้ขาย · วัตถุดิบ+ล็อต+ของเสีย · เมนู+สูตร · ใบเสนอราคา+เวอร์ชัน · ออเดอร์+รายการ+ประวัติสถานะ+การใช้วัตถุดิบ · ล็อตผลิต · ชำระเงิน · คนขับ+รถ+จัดส่ง · ออเดอร์ประจำ · ความเห็นลูกค้า</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">การตัดสินใจที่ต้องอธิบาย</span>
+          <p>
+            โดเมนรถตู้และหม้อโปรดใช้ <strong>primary key เป็นตัวเลข</strong> ไม่ใช่ uuid เหมือนตารางอื่น
+            เพราะข้อมูลเดิมอ้างอิงกันด้วยเลขอยู่แล้ว การคงเลขเดิมทำให้การย้ายเป็นการคัดลอกตรง ๆ
+            ไม่ต้องไล่แม็พ foreign key ใหม่ทั้งระบบ และเลข booking/order ที่ทีมจำได้ยังตรงเดิม
+            สคริปต์ย้ายข้อมูลขยับ sequence ให้ต่อจากเลขสูงสุดหลังนำเข้าเสร็จ
+          </p>
+          <p>
+            ระบบเดิมทั้งสองไม่มีแนวคิด &ldquo;หลายบริษัท&rdquo; — ทุกตารางจึงถูกเพิ่ม
+            <code>companyId</code> เข้าไป และผูกเข้ากับบริษัทที่ระบุตอนนำเข้า
+          </p>
+          <p class="muted">
+            ระบบเดิมใช้ generated column (line_total, total_cost, estimated_profit, outstanding_amount)
+            ซึ่ง Prisma ประกาศไม่ได้ — ที่นี่เป็นคอลัมน์ธรรมดาที่คำนวณในโค้ดตอนบันทึก
+            ค่าที่ย้ายมาจึงเท่าเดิมทุกแถว
+          </p>
+        </div>
+
+        <h3>ได้อะไรจากการรวม</h3>
+        <ul class="plain">
+          <li><strong>รายงานข้ามธุรกิจเขียนเป็น query เดียว</strong> — เดิมต้องยิงสามฐานแล้วมารวมในโค้ด</li>
+          <li><strong>ปฏิทินหน้าแรกไม่ต้องยิงข้ามฐานข้อมูล</strong> เร็วขึ้นและไม่พังเมื่อระบบใดระบบหนึ่งล่ม</li>
+          <li><strong>ผู้ช่วย AI เห็นข้อมูลทุกธุรกิจ</strong> ได้จาก connection เดียว</li>
+          <li><strong>ไม่มีขีดจำกัด index 3,072 ไบต์</strong> แบบ MySQL อีกต่อไป</li>
+          <li>สำรองข้อมูลจุดเดียว — เดิมต้องจำว่าฐานไหนอยู่เครื่องไหน</li>
+        </ul>
+
+        <div class="slab">
+          <div class="slab-head"><h4>ลำดับคำสั่งย้ายข้อมูล</h4><span>รันซ้ำได้ทุกคำสั่ง</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>คำสั่ง</th><th>ทำอะไร</th><th>ผล</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">npm run db:check</td><td>ตรวจว่าต่อฐานข้อมูลไหนได้/ไม่ได้ แยกให้ชัดระหว่างเครือข่ายกับรหัสผ่าน</td><td class="mono">18.6 ✓</td></tr>
+                <tr><td class="mono">npx prisma db push</td><td>สร้าง 78 ตารางบน PostgreSQL</td><td class="mono">78 ตาราง · 16 enum</td></tr>
+                <tr><td class="mono">npm run migrate:core</td><td>ย้ายระบบหลังบ้านจาก MySQL <code>office_2</code></td><td class="mono">248 แถว</td></tr>
+                <tr><td class="mono">npm run import:van</td><td>นำเข้าข้อมูลรถตู้จาก <code>carcar</code></td><td class="mono">223 แถว</td></tr>
+                <tr><td class="mono">npm run check:catering-map</td><td>ตรวจแผนย้ายหม้อโปรดล่วงหน้า โดยไม่ต้องต่อฐานข้อมูลต้นทาง</td><td class="mono">30/30 ผ่าน</td></tr>
+                <tr><td class="mono">npm run import:catering</td><td>นำเข้าข้อมูลหม้อโปรดจาก <code>catering</code></td><td class="mono">รอสิทธิ์อ่าน</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p class="muted">
+          ทุกสคริปต์ใช้ <code>ON CONFLICT DO NOTHING</code> จึงรันซ้ำได้โดยข้อมูลไม่ซ้ำ
+          และแปลงชนิดข้อมูลตามที่ปลายทางเป็นจริง (อ่านจาก information_schema) ไม่ใช่เดาจากค่า
+        </p>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="extensible">
+        <h2>รองรับธุรกิจใหม่โดยไม่ต้องรื้อโครงสร้าง</h2>
+        <p class="lede">
+          ข้อกำหนดนี้เปลี่ยนวิธีวางโครงทั้งระบบ จึงขอเล่าก่อนเรื่องอื่น
+        </p>
+
+        <p>
+          ปัญหาที่มักเกิดเวลาเปิดธุรกิจใหม่คือ ปฏิทิน แดชบอร์ด และหน้าสรุปต้องถูกแก้ทีละจุด
+          จนโครงสร้างค่อย ๆ พัง ระบบนี้กลับด้านความสัมพันธ์: <strong>หน้าจอไม่รู้จักชื่อธุรกิจใดเลย</strong>
+          ทุกหน้าถาม <code>lib/business/registry.js</code> ที่เดียว ส่วนธุรกิจแต่ละตัวประกาศตัวเอง
+          ผ่านแถวในตาราง <code>business_lines</code> และ adapter หนึ่งไฟล์
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>เพิ่มธุรกิจใหม่ต้องทำอะไรบ้าง</h4><span>lib/business/</span></div>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr><th>ธุรกิจแบบไหน</th><th>ต้องทำ</th><th>ไม่ต้องทำ</th></tr>
+              </thead>
+              <tbody>
+                <tr class="status-row is-done">
+                  <td>เก็บข้อมูลในระบบนี้เอง<br><span class="muted">เช่น ร้านซักอบรีด, ให้เช่าอุปกรณ์</span></td>
+                  <td>เพิ่ม <strong>1 แถว</strong> ใน <code>business_lines</code> — งานเก็บในตาราง <code>business_jobs</code></td>
+                  <td>ไม่ต้องสร้างตาราง ไม่ต้อง migrate ไม่ต้องเขียนโค้ด</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>มีระบบของตัวเองอยู่แล้ว<br><span class="muted">เช่น หม้อโปรด, thenext vip</span></td>
+                  <td>เพิ่ม 1 แถว + <strong>1 ไฟล์ adapter</strong> ที่ export <code>fetchJobs</code>, <code>fetchKpi</code>, <code>health</code></td>
+                  <td>ไม่ต้องแก้ปฏิทิน ไม่ต้องแก้แดชบอร์ด ไม่ต้องแก้หน้าสถานะ</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p>
+          ปัจจุบันมี 4 สายธุรกิจลงทะเบียนไว้ — <strong>หม้อโปรด</strong> และ <strong>thenext vip</strong>
+          อ่านจากฐานข้อมูลเดิม, <strong>ให้เช่าสถานที่</strong> ใช้ตารางเฉพาะของตัวเอง
+          และ <strong>เอเจนซี่การตลาด</strong> ใช้ตารางกลาง <code>business_jobs</code>
+          โดยไม่มีโค้ดเฉพาะเลย — ตัวหลังเป็นตัวอย่างว่าธุรกิจที่ห้าจะเพิ่มง่ายแค่ไหน
+        </p>
+
+        <div class="callout">
+          <span class="kicker">ผลที่ตามมา</span>
+          <p>
+            ปฏิทินหน้าแรกแสดงงานของหม้อโปรด รถตู้ งานเช่าสถานที่ และเอเจนซี่ ในมุมมองเดียว
+            โดยไฟล์ <code>lib/calendar.js</code> ไม่มีคำว่า &ldquo;หม้อโปรด&rdquo; หรือ &ldquo;รถตู้&rdquo; อยู่เลย
+            ตัวกรองสีด้านบนปฏิทินก็สร้างจากรายการสายธุรกิจที่เปิดใช้งานอยู่
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="deltas">
+        <h2>ส่วนที่ปรับจากเอกสาร v1.2</h2>
+        <p class="lede">
+          ห้าจุดที่ของจริงต่างจากที่เขียนไว้ พร้อมเหตุผล — ทุกจุดปรับเพราะข้อจำกัดจริง ไม่ใช่ความสะดวก
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>ตารางเทียบ</h4><span>7 รายการ</span></div>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr><th>เอกสารระบุ</th><th>ที่ทำจริง</th><th>เหตุผล</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>PostgreSQL 16</td>
+                  <td><strong>PostgreSQL 18</strong> ✓</td>
+                  <td>เริ่มบน MySQL ตามฐานข้อมูลที่ให้มาตอนแรก แล้วย้ายมา PostgreSQL 18 บน DigitalOcean
+                      — ได้ <code>uuid</code>, <code>jsonb</code>, <code>timestamptz</code> ตามที่เอกสารตั้งใจไว้แต่แรก</td>
+                </tr>
+                <tr>
+                  <td>NestJS แยก backend</td>
+                  <td><strong>Next.js full-stack</strong></td>
+                  <td>ระบบรถตู้ที่ใช้อยู่เป็น Next.js 16 + Prisma 7 อยู่แล้ว — stack เดียวกันหมายถึง deploy ตัวเดียวและทีมเดิมดูแลต่อได้ทันที</td>
+                </tr>
+                <tr>
+                  <td>Role 3 ระดับ</td>
+                  <td><strong>4 ระดับ (+ เจ้าของระบบ)</strong></td>
+                  <td>ตามที่ขอเพิ่มบัญชี owner — สิทธิ์ของ owner สืบจาก &ldquo;บริหาร&rdquo; อัตโนมัติ
+                      เพิ่มสิทธิ์ใหม่ในอนาคตจึงไม่ต้องไล่เติมทีละแถว</td>
+                </tr>
+                <tr>
+                  <td>API Integration ปิ่นโต (REST + JWT)</td>
+                  <td><strong>อ่าน MySQL เดิมโดยตรง</strong></td>
+                  <td>ตามที่ขอ &ldquo;ใช้ฐานข้อมูลเดิม ไม่ต้อง API&rdquo; — เร็วกว่า ไม่ต้องดูแล service account
+                      และไม่พังเมื่อ API ฝั่งนั้นเปลี่ยน</td>
+                </tr>
+                <tr>
+                  <td>Access token 15 นาที</td>
+                  <td><strong>8 ชั่วโมง</strong></td>
+                  <td>ด่านตรวจ auth รันก่อน render และเข้าถึง MySQL ไม่ได้ จึงต่ออายุ token กลางทางไม่ได้ —
+                      refresh token 7 วัน แบบหมุนทุกครั้งและตรวจจับการใช้ซ้ำ เป็นตัวจำกัดอายุเซสชันแทน</td>
+                </tr>
+                <tr>
+                  <td>Unique key ผลงานวิดีโอรวม <code>post_url</code></td>
+                  <td><strong>ไม่มี unique key</strong></td>
+                  <td><code>VARCHAR(1000)</code> ใน utf8mb4 = 4,000 ไบต์ เกินขีดจำกัด index ของ MySQL ที่ 3,072 —
+                      ย้ายไปตรวจซ้ำในโค้ดแทน</td>
+                </tr>
+                <tr>
+                  <td><code>middleware.js</code></td>
+                  <td><strong><code>proxy.js</code></strong></td>
+                  <td>Next.js 16 เปลี่ยนชื่อ file convention นี้</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p>
+          ส่วนที่<strong>เพิ่มจากเอกสารเดิม</strong>ตามที่สั่งระหว่างทาง: แชท AI แบบ open-webui
+          พร้อมประวัติบน Cloudflare D1 · ใบเสนอราคาที่แชร์ลิงก์ให้ลูกค้าเซ็นได้ · ใบเสร็จ/ใบกำกับภาษี
+          พร้อมสวิตช์ VAT ต่อบริษัท · เบิก OT ที่ตัดรอบวันที่ 25 · ระบบเงินเดือนที่ sync OT ·
+          ใบขอซื้อ · ข้อมูลส่วนตัวและเอกสารพนักงานบน R2 · และโครงสร้างสายธุรกิจที่ต่อขยายได้
+        </p>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="architecture">
+        <h2>สถาปัตยกรรม</h2>
+        <p class="lede">
+          สี่ชั้น หนึ่ง deploy — ทุกอย่างอยู่ในแอป Next.js เดียว ยกเว้นข้อมูลและบริการภายนอก
+        </p>
+
+        <div class="stack">
+          <div class="tier">
+            <p class="tier-label">Client</p>
+            <div class="tier-body">
+              <span class="node">React 19</span>
+              <span class="node">Tailwind 4</span>
+              <span class="node">ปฏิทินหน้าแรก</span>
+              <span class="node">Chat (SSE streaming)</span>
+              <span class="node">Turnstile</span>
+            </div>
+          </div>
+
+          <div class="link" aria-hidden="true"></div>
+          <div class="tier">
+            <p class="tier-label">Perimeter · proxy.js</p>
+            <div class="tier-body">
+              <span class="node node-accent">Deny by default</span>
+              <span class="node">JWT (jose)</span>
+              <span class="node">Redirect / 401 / 403</span>
+              <span class="node">Admin-only prefixes</span>
+            </div>
+          </div>
+
+          <div class="link" aria-hidden="true"></div>
+          <div class="tier">
+            <p class="tier-label">Application · Server Components + Route Handlers</p>
+            <div class="tier-body">
+              <span class="node node-accent">RBAC matrix</span>
+              <span class="node">Leave engine</span>
+              <span class="node">Calendar aggregator</span>
+              <span class="node">Video + performance</span>
+              <span class="node">Documents</span>
+              <span class="node">LINE Flex dispatcher</span>
+              <span class="node">AI agent + context</span>
+              <span class="node">Audit</span>
+            </div>
+          </div>
+
+          <div class="link" aria-hidden="true"></div>
+          <div class="tier">
+            <p class="tier-label">Data &amp; external services</p>
+            <div class="tier-body">
+              <span class="node node-accent">MySQL · office_2</span>
+              <span class="node">MySQL · carcar (รถตู้, อ่านอย่างเดียว)</span>
+              <span class="node">Cloudflare D1 · ประวัติแชท</span>
+              <span class="node">Cloudflare R2 · ไฟล์</span>
+              <span class="node">LINE Messaging API</span>
+              <span class="node">xAI Grok · Google Gemini</span>
+              <span class="node">Catering REST API (ปิ่นโต)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">หลักการที่ยึด</span>
+          <p>
+            <strong>สิทธิ์มีตารางเดียว</strong> — เมนูฝั่ง UI กับการตรวจสอบฝั่ง API
+            อ่านจากตารางสิทธิ์ตัวเดียวกัน พนักงานจึงไม่มีวันเห็นลิงก์ที่กดแล้วโดน 403
+            และการแก้สิทธิ์คือการแก้บรรทัดเดียว
+          </p>
+          <p>
+            <strong>ปฏิเสธไว้ก่อน</strong> — route ที่สร้างพรุ่งนี้ถูกป้องกันตั้งแต่วินาทีที่สร้างไฟล์
+            ไม่ใช่ตอนที่มีคนนึกได้ว่าต้องใส่ guard
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="data">
+        <h2>ฐานข้อมูล</h2>
+        <p class="lede">
+          40 ตาราง แยกเป็น 11 กลุ่ม ทุกตารางธุรกิจมี <code>companyId</code> เพื่อรองรับหลายบริษัทบนฐานเดียว
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>กลุ่มตาราง</h4><span>MySQL 8.0 · utf8mb4</span></div>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr><th>กลุ่ม</th><th class="n">ตาราง</th><th>รายชื่อ</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Core</td><td class="n">4</td><td class="mono">companies · departments · users · employees</td></tr>
+                <tr><td>Auth</td><td class="n">2</td><td class="mono">invitations · refresh_tokens</td></tr>
+                <tr><td>ปฏิทิน + วันลา</td><td class="n">5</td><td class="mono">company_holidays · leave_types · leave_balances · leave_requests · calendar_events</td></tr>
+                <tr><td>เอกสาร</td><td class="n">1</td><td class="mono">documents</td></tr>
+                <tr><td>ฝ่ายตัดต่อ</td><td class="n">2</td><td class="mono">videos · video_performances</td></tr>
+                <tr><td>แจ้งเตือน LINE</td><td class="n">3</td><td class="mono">line_groups · notification_settings · notification_logs</td></tr>
+                <tr><td><strong>เอกสารขาย</strong></td><td class="n">3</td><td class="mono">sales_documents · sales_document_items · document_counters</td></tr>
+                <tr><td><strong>OT + เงินเดือน</strong></td><td class="n">4</td><td class="mono">overtime_requests · payroll_periods · payslips · payslip_lines</td></tr>
+                <tr><td><strong>ใบขอซื้อ</strong></td><td class="n">3</td><td class="mono">purchase_requests · purchase_request_items · purchase_request_events</td></tr>
+                <tr><td><strong>สายธุรกิจ</strong></td><td class="n">2</td><td class="mono">business_lines · business_jobs</td></tr>
+                <tr><td>ธุรกิจ + การเงิน</td><td class="n">6</td><td class="mono">expense_claims · venues · venue_bookings · marketing_projects · inventory_items · stock_movements</td></tr>
+                <tr><td>Integration · AI · Audit</td><td class="n">5</td><td class="mono">external_systems · integration_sync_logs · ai_conversations · ai_messages · audit_logs</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3>การตัดสินใจที่ควรรู้</h3>
+        <ul class="plain">
+          <li><strong>ประเภทการลาเป็นตาราง ไม่ใช่ ENUM</strong> — เพิ่มประเภทใหม่ได้โดยไม่ต้อง migrate ฐานข้อมูล</li>
+          <li><strong>ยอดคงเหลือเก็บเป็นคอลัมน์จริง</strong> ตามเอกสาร และคำนวณใหม่ในทรานแซกชันเดียวกับที่เปลี่ยนสถานะใบลาเสมอ — <code>used + remaining</code> จึงไม่มีทางเพี้ยนจาก <code>totalQuota</code></li>
+          <li><strong>เอกสารขายเก็บ snapshot ของหัวบริษัทและข้อมูลลูกค้า</strong> ณ วันที่ออก —
+              ใบที่ออกไปแล้วต้องไม่เปลี่ยนตามข้อมูลบริษัทที่แก้ทีหลัง</li>
+          <li><strong>ตัวคูณ OT และค่าจ้างรายชั่วโมงเก็บ snapshot</strong> บนใบเบิกแต่ละใบ —
+              กฎหมายหรือเงินเดือนเปลี่ยนภายหลัง ใบเก่าไม่เพี้ยน</li>
+          <li><strong>ต้นทุนต่อหน่วยเก็บ snapshot</strong> ณ เวลาที่สินค้าเคลื่อนไหว ไม่ join ย้อนหลัง</li>
+          <li><strong>Soft delete</strong> ทุกที่ที่ต้องตรวจสอบย้อนหลังได้ — เอกสาร วิดีโอ ผู้ใช้ บทสนทนา AI</li>
+          <li><strong>เลขบัตรประชาชน ประกันสังคม และเลขบัญชีธนาคาร</strong> เข้ารหัส AES-256-GCM ก่อนบันทึก
+              และไม่เคยส่งค่าเต็มกลับไปที่เบราว์เซอร์ — หน้าจอเห็นแค่ <code>••••1234</code></li>
+        </ul>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="rbac">
+        <h2>สิทธิ์ 4 ระดับ</h2>
+        <p class="lede">
+          ขยายจากเอกสารข้อ 3.2 เพิ่มระดับเจ้าของระบบ — <code>all</code> = ทุกบริษัท,
+          <code>own</code> = บริษัทตนเอง, <code>self</code> = ข้อมูลตนเอง
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>ตารางสิทธิ์หลัก</h4><span>lib/rbac.js</span></div>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr><th>ฟีเจอร์</th><th>เจ้าของ</th><th>บริหาร</th><th>แอดมิน</th><th>พนักงาน</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>ดู Dashboard ภาพรวม</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="mono">เฉพาะตนเอง</td></tr>
+                <tr><td>ยื่นลา / เบิก OT / ขอซื้อ</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td></tr>
+                <tr><td>อนุมัติลา · ยืนยัน OT · อนุมัติเบิกจ่าย</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td>อนุมัติใบขอซื้อ</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td><strong>ยกเลิกการอนุมัติใบขอซื้อ</strong></td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td>ออกใบเสนอราคา / ใบกำกับภาษี</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td>ยกเลิกเอกสารที่ออกแล้ว</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="muted">✕</td><td class="muted">✕</td></tr>
+                <tr><td><strong>ปิดรอบเงินเดือน</strong></td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="muted">✕</td><td class="muted">✕</td></tr>
+                <tr><td>ดูสลิปเงินเดือนของทุกคน</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td>แก้ข้อมูลส่วนตัวตนเอง</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td></tr>
+                <tr><td>แก้เงินเดือน / ตำแหน่ง</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td>อัปโหลดวิดีโอ</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">เฉพาะฝ่ายตัดต่อ</td></tr>
+                <tr><td>ตั้งค่าบริษัท + สวิตช์ VAT</td><td class="mono">ทุกบริษัท</td><td class="mono">ทุกบริษัท</td><td class="mono">บริษัทตนเอง</td><td class="muted">✕</td></tr>
+                <tr><td>เพิ่ม/ลบบริษัท · เปลี่ยน role</td><td class="mono">ทุกบริษัท</td><td class="muted">✕</td><td class="muted">✕</td><td class="muted">✕</td></tr>
+                <tr><td>ใช้ AI Assistant</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td><td class="mono">✓</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p>
+          &ldquo;อัปโหลดวิดีโอ — เฉพาะฝ่ายตัดต่อ&rdquo; เป็นเงื่อนไขเดียวที่ตารางแสดงไม่ได้
+          ระบบจึงเช็คเพิ่มว่าแผนกของพนักงานคนนั้นถูกทำเครื่องหมายเป็นฝ่ายตัดต่อหรือไม่
+        </p>
+        <p>
+          สิทธิ์ของ <strong>เจ้าของระบบ</strong> ไม่ได้เขียนซ้ำทุกแถว — ระบบสืบจาก &ldquo;บริหาร&rdquo;
+          แล้วขยายเป็นทุกบริษัทโดยอัตโนมัติ เขียนไว้เฉพาะแถวที่ต่างจากค่านั้น
+          เพิ่มสิทธิ์ใหม่ในอนาคตจึงไม่ต้องกลับมาไล่เติมให้ owner ทีละรายการ
+        </p>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="modules">
+        <h2>โมดูลและสถานะ</h2>
+        <p class="lede">
+          แถบสีซ้ายบอกสถานะก่อนอ่านตัวหนังสือ — เขียวคือใช้งานได้จริง เหลืองคือโครงพร้อมแต่ยังขาดหน้าจอบางส่วน
+          เทาคืออยู่เฟสถัดไปตามแผนในเอกสาร
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>สถานะรายโมดูล</h4><span>เทียบกับ Roadmap ข้อ 10</span></div>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr><th>โมดูล</th><th>สถานะ</th><th>รายละเอียด</th></tr>
+              </thead>
+              <tbody>
+                <tr class="status-row is-done">
+                  <td>Auth + Role + Audit</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>ล็อกบัญชีหลังพลาด 5 ครั้ง · refresh rotation + ตรวจจับใช้ซ้ำ · Turnstile · audit log ครบทุก action</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ปฏิทิน + วันลา</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>ยื่น–อนุมัติ–ยกเลิก · ลาครึ่งวัน · กรอกย้อนหลัง · หัก/คืนยอดอัตโนมัติ · วันหยุด 2569</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ฝ่ายตัดต่อ</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>อัปโหลดพร้อม progress · หลายแพลตฟอร์มต่อคลิป · ให้คะแนน · สรุปรายเดือน/รายผู้ตัดต่อ</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ผู้ช่วย AI</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>สตรีมคำตอบ · สลับ Grok/Gemini · ประวัติบน D1 · รู้ข้อมูลจริงในระบบตามสิทธิ์ผู้ถาม</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ใบเสนอราคา + เซ็นรับออนไลน์</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>หัวบริษัทอัตโนมัติ · พิมพ์/PDF · แชร์ลิงก์ให้ลูกค้าเซ็น · แปลงเป็นใบเสร็จในคลิกเดียว</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ใบเสร็จ / ใบกำกับภาษี</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>สวิตช์ VAT ต่อบริษัท · รวม/ไม่รวม VAT · หัก ณ ที่จ่าย · จำนวนเงินเป็นตัวอักษร · เลขที่รันอัตโนมัติ</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>เบิก OT + เงินเดือน</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>ตัดรอบวันที่ 25 + preroll · แอดมินยืนยันก่อนเข้าเงินเดือน · sync เข้าสลิป · ปิด/เปิดรอบ</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ใบขอซื้อ (PR)</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>อนุมัติ / ไม่อนุมัติ / <strong>ยกเลิกการอนุมัติกลับ</strong> พร้อมบังคับระบุเหตุผล และประวัติครบทุกครั้ง</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>ข้อมูลส่วนตัว + เอกสารพนักงาน</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>ข้อมูลส่วนตัวครบ · แนบเอกสารขึ้น R2 พร้อมวันหมดอายุ · เลขอ่อนไหวเข้ารหัสและปิดบัง</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>สายธุรกิจ (registry)</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>4 สายธุรกิจขึ้นปฏิทินและแดชบอร์ดพร้อมกัน · เพิ่มธุรกิจใหม่โดยไม่ต้องแก้หน้าจอ</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>Integration thenext vip (รถตู้)</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>อ่าน MySQL <code>carcar</code> โดยตรง — จอง ทริป+กำไร คนขับ ลูกค้า ซ่อมบำรุง รถในระบบ</td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td>แจ้งเตือน LINE</td>
+                  <td><span class="chip chip-partial">รอ token</span></td>
+                  <td>Flex template 8 เหตุการณ์ + ตัวส่ง + log ครบ · ยังไม่มี Channel Access Token จึงบันทึกเป็น <code>skipped</code></td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td>Integration หม้อโปรด</td>
+                  <td><span class="chip chip-partial">รอสิทธิ์ DB</span></td>
+                  <td>ตาราง <code>ctr_*</code> 30 ตารางสร้างแล้วบน PostgreSQL · โค้ดอ่านข้อมูลพร้อมทั้งหมด
+                      (ออเดอร์ · Kanban ครัว · จัดส่ง · วัตถุดิบ · กำไร) · แผนย้ายผ่านการตรวจครบ 30/30
+                      รอเปิดสิทธิ์ remote ให้ user แบบอ่านอย่างเดียวเพื่อดึงข้อมูลจริงเข้ามา</td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td>เอกสาร (R2)</td>
+                  <td><span class="chip chip-partial">บางส่วน</span></td>
+                  <td>Presigned SigV4 + เสิร์ฟไฟล์พร้อมตรวจสิทธิ์ทำงานแล้ว · ยังไม่มีหน้าอัปโหลดเอกสารทั่วไป</td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td>Invitation + 2FA</td>
+                  <td><span class="chip chip-partial">บางส่วน</span></td>
+                  <td>ตารางและฟิลด์พร้อม · ยังไม่มีหน้ารับคำเชิญและการส่งอีเมล</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>เบิกจ่าย</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>ยื่น + แนบใบเสร็จ (บังคับก่อนส่ง) · อนุมัติ / ถอนอนุมัติ / บันทึกการจ่ายเงินพร้อมเลขอ้างอิง</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>เงินทดรองจ่าย + เคลียร์บิล</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>
+                    9 สถานะเต็ม · ทยอยเคลียร์หลายบิล · คิดส่วนต่างอัตโนมัติ 3 กรณี ·
+                    AI อ่านยอดจากรูปบิล · เตือนเมื่อเลยกำหนด · ส่งออก CSV ให้บัญชี
+                  </td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>สถานที่ + คลังสินค้า</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>ฟอร์มจอง + ตรวจวันว่างสด ๆ + กันจองซ้อน · รับเข้า/เบิกออก/ตัดของเสีย/ปรับยอด พร้อมต้นทุนถัวเฉลี่ย</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>เอเจนซี่การตลาด</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>สร้าง/แก้โครงการ · สรุปยอดวิว คะแนน และต้นทุนต่อวิวจากคลิปที่ผูกอยู่</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td>วิเคราะห์วิดีโอด้วย AI</td>
+                  <td><span class="chip chip-done">ใช้งานได้</span></td>
+                  <td>รวมตัวเลขจริงแยกตามแพลตฟอร์ม/ผู้ตัดต่อ/เดือน แล้วให้ AI สรุปข้อเสนอแนะ</td>
+                </tr>
+                <tr class="status-row is-next">
+                  <td>Redis + BullMQ</td>
+                  <td><span class="chip chip-next">เฟส 4</span></td>
+                  <td>ตอนนี้ยิง LINE แบบ fire-and-forget · เมื่อปริมาณมากขึ้นค่อยย้ายเข้าคิวพร้อม retry</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="sales">
+        <h2>ใบเสนอราคา + ใบกำกับภาษี</h2>
+        <p class="lede">
+          ออกเอกสารในนามบริษัทไหนก็ได้ หัวเอกสารเติมเอง และลูกค้าเซ็นรับได้จากลิงก์โดยไม่ต้องมีบัญชี
+        </p>
+
+        <h3>หัวบริษัทอัตโนมัติ</h3>
+        <p>
+          กรอกข้อมูลบริษัทครั้งเดียวที่หน้า &ldquo;ข้อมูลบริษัท + VAT&rdquo; — ชื่อนิติบุคคล ที่อยู่
+          เลขประจำตัวผู้เสียภาษี สาขา ผู้มีอำนาจลงนาม บัญชีธนาคาร และเงื่อนไขมาตรฐาน
+          จากนั้นทุกใบที่ออกจะเติมหัวเอกสารให้เอง เลือกบริษัทจาก dropdown แล้วดูตัวอย่างหัวได้ทันที
+        </p>
+        <p>
+          ข้อมูลผู้ออกถูก <strong>คัดลอกลงบนตัวเอกสาร</strong> ณ วันที่ออก ไม่ได้อ้างอิงแบบสด —
+          แก้ที่อยู่บริษัทปีหน้า ใบที่ออกไปแล้วยังพิมพ์ออกมาเหมือนเดิมทุกตัวอักษร
+          ซึ่งเป็นสิ่งที่เอกสารทางบัญชีต้องเป็น
+        </p>
+
+        <h3>สวิตช์ VAT ต่อบริษัท</h3>
+        <div class="slab">
+          <div class="slab-head"><h4>ผลของสวิตช์</h4><span>ตั้งที่ /settings/company</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th></th><th>จดทะเบียน VAT</th><th>ไม่จดทะเบียน VAT</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td>เอกสารที่ออกได้</td>
+                  <td>ใบเสนอราคา · ใบแจ้งหนี้ · ใบเสร็จ · <strong>ใบกำกับภาษี</strong> · ใบเสร็จ+ใบกำกับภาษี · ใบลดหนี้</td>
+                  <td>ใบเสนอราคา · ใบแจ้งหนี้ · <strong>ใบเสร็จรับเงิน</strong> เท่านั้น</td>
+                </tr>
+                <tr>
+                  <td>บรรทัด VAT บนเอกสาร</td>
+                  <td>แสดงฐานภาษีและจำนวน VAT แยกบรรทัด</td>
+                  <td>ไม่มีบรรทัดภาษีเลย</td>
+                </tr>
+                <tr>
+                  <td>ตัวเลือกวิธีคิด</td>
+                  <td>ราคายังไม่รวม VAT (บวกท้ายบิล) หรือ ราคารวม VAT แล้ว (ถอดออกมาแสดง)</td>
+                  <td class="muted">—</td>
+                </tr>
+                <tr>
+                  <td>ถ้าฝืนออกใบกำกับภาษี</td>
+                  <td class="muted">—</td>
+                  <td>API ปฏิเสธพร้อมบอกวิธีแก้ · เมนูก็ไม่แสดงชนิดนั้นตั้งแต่แรก</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p>
+          ข้อมูลตั้งต้นตั้งบริษัทหนึ่งจด VAT อีกบริษัทไม่จด เพื่อให้ทดสอบทั้งสองทางได้ทันที
+          รองรับหัก ณ ที่จ่าย มัดจำเป็นเปอร์เซ็นต์ และรายการที่ยกเว้น VAT รายบรรทัด
+          พร้อมจำนวนเงินเป็นตัวอักษรภาษาไทยที่ประมวลรัษฎากรกำหนดให้ต้องมีบนใบกำกับภาษี
+        </p>
+
+        <h3>Export สองรูปแบบ</h3>
+        <div class="slab">
+          <div class="slab-head"><h4>PDF และลิงก์เซ็นรับ</h4><span>2 ทาง</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>รูปแบบ</th><th>ใช้เมื่อไร</th><th>ทำงานอย่างไร</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><strong>PDF / พิมพ์</strong></td>
+                  <td>ส่งอีเมล แนบไฟล์ หรือพิมพ์ใส่แฟ้ม</td>
+                  <td>หน้าพิมพ์เป็นกระดาษ A4 จริง สั่งพิมพ์แล้วเลือกปลายทาง &ldquo;Save as PDF&rdquo; —
+                      ใช้เบราว์เซอร์เรนเดอร์เพราะจัดวางสระและวรรณยุกต์ไทยได้ถูกกว่าไลบรารีฝั่งเซิร์ฟเวอร์
+                      และไม่ต้องแบก headless browser ไว้บนเครื่อง</td>
+                </tr>
+                <tr>
+                  <td><strong>ลิงก์เซ็นรับ</strong></td>
+                  <td>อยากได้การยืนยันจากลูกค้าเป็นหลักฐาน</td>
+                  <td>ลูกค้าเปิดลิงก์โดยไม่ต้องล็อกอิน เห็นเอกสารฉบับเดียวกับที่เราเห็น กรอกชื่อ
+                      เซ็นด้วยเมาส์/นิ้ว/ปากกา แล้วกดส่งกลับ</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">วงจรการเซ็นรับ</span>
+          <p>
+            กด &ldquo;แชร์ลิงก์&rdquo; → ระบบสร้าง token สุ่มและคัดลอกลิงก์ให้ทันที →
+            ลูกค้าเปิด (ระบบบันทึกเวลาเปิดครั้งแรกไว้ให้ฝ่ายขายตามงาน) → เซ็นและกดส่งกลับ →
+            <strong>ในระบบขึ้นว่า &ldquo;ลูกค้ายืนยันแล้ว&rdquo;</strong> พร้อมภาพลายเซ็น ชื่อผู้เซ็น
+            วันเวลา และ IP → กดปุ่มเดียวแปลงเป็นใบเสร็จ/ใบกำกับภาษี
+          </p>
+          <p class="muted">
+            ฐานข้อมูลเก็บเฉพาะ <code>sha256</code> ของ token ไม่ใช่ตัว token —
+            ต่อให้ฐานข้อมูลรั่ว ลิงก์ก็เปิดไม่ได้ ลายเซ็นถูกจำกัดขนาด และเซ็นได้ครั้งเดียว
+            กดซ้ำจะได้ 409 ไม่ใช่การเขียนทับลายเซ็นเดิม
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="payroll">
+        <h2>OT + เงินเดือน</h2>
+        <p class="lede">
+          ตัดรอบวันที่ 25 · แอดมินต้องยืนยันก่อน OT จึงจะไหลเข้าเงินเดือน
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>วันตัดรอบทำงานอย่างไร</h4><span>lib/payroll.js</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>ทำงานวันที่</th><th>เข้ารอบ</th><th>หมายเหตุ</th></tr></thead>
+              <tbody>
+                <tr><td>1–25 กันยายน</td><td>รอบ <strong>กันยายน</strong></td><td>รอบปกติ</td></tr>
+                <tr><td>26–30 กันยายน</td><td>รอบ <strong>ตุลาคม</strong></td><td>ยกไปรอบถัดไป — ขึ้นป้าย &ldquo;ยกรอบ (preroll)&rdquo; ในตาราง</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p>
+          ตอนพนักงานกรอกฟอร์ม ระบบคำนวณชั่วโมงสุทธิ (หักเวลาพัก ปัดลงเป็นขั้น 15 นาที รองรับข้ามเที่ยงคืน)
+          ตัวคูณตามประเภท OT ค่าจ้างรายชั่วโมง จำนวนเงิน และ<strong>บอกทันทีว่าจะเข้ารอบไหน</strong> —
+          ถ้าเลือกวันที่เลยวันตัดรอบจะขึ้นคำเตือนก่อนกดส่ง ไม่ใช่ไปรู้ตอนสิ้นเดือน
+        </p>
+        <p>
+          ตัวเลขทั้งหมดคำนวณด้วยฟังก์ชันชุดเดียวกับที่ API ใช้ ที่เห็นตอนกรอกจึงตรงกับที่บันทึก
+          และตรงกับที่ขึ้นในสลิปเสมอ
+        </p>
+
+        <div class="callout">
+          <span class="kicker">ด่านที่กันไม่ให้ OT หลุดเข้าเงินเดือน</span>
+          <p>
+            การคำนวณเงินเดือนดึงเฉพาะใบที่สถานะ <strong>ยืนยันแล้ว</strong> เท่านั้น
+            ใบที่ยังรอยืนยันไม่ถูกนับ และหน้าเงินเดือนขึ้นแถบเตือนว่ายังมีกี่ใบค้างอยู่
+            พร้อมลิงก์ไปยืนยันก่อน — จะได้ไม่ต้องคำนวณซ้ำ
+          </p>
+          <p>
+            ปิดรอบแล้ว ใบ OT ที่ถูกนับจะถูกล็อกเป็น &ldquo;จ่ายแล้ว&rdquo; และยื่น OT ย้อนเข้ารอบนั้นไม่ได้อีก
+            ถ้ายังไม่ได้จ่ายจริง เปิดรอบกลับได้ — OT จะคืนสถานะเป็น &ldquo;ยืนยันแล้ว&rdquo; ให้แก้ต่อ
+          </p>
+          <p class="muted">
+            ประกันสังคมคิด 5% ของเงินเดือนฐาน จำกัดฐาน 1,650–15,000 บาท (สูงสุด 750 บาท/เดือน) ·
+            <strong>ภาษีหัก ณ ที่จ่ายไม่ได้คำนวณอัตโนมัติ</strong> เพราะต้องใช้ค่าลดหย่อนรายบุคคล
+            ที่ระบบยังไม่เก็บ — ช่องนี้กรอกเองในสลิปแต่ละใบ
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="purchase">
+        <h2>ใบขอซื้อ</h2>
+        <p class="lede">
+          อนุมัติได้ ปฏิเสธได้ และ<strong>ยกเลิกการอนุมัติกลับได้</strong> — ทุกครั้งต้องมีเหตุผล
+        </p>
+
+        <p>
+          ช่อง &ldquo;เหตุผลความจำเป็น&rdquo; บังคับกรอกอย่างน้อย 15 ตัวอักษร เพราะเป็นช่องที่ผู้อนุมัติ
+          อ่านเป็นหลัก ถ้าเขียนสั้นเกินไปก็จะต้องถามกลับอยู่ดี ยอดรวมและ VAT คำนวณสดขณะกรอก
+          ด้วยฟังก์ชันเดียวกับฝั่ง API ผู้ขอกับผู้อนุมัติจึงเห็นตัวเลขตรงกันเป๊ะ
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>การเปลี่ยนสถานะที่ทำได้</h4><span>lib/purchase.js</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>การกระทำ</th><th>จากสถานะ</th><th>ไปสถานะ</th><th>ต้องมีเหตุผล</th><th>ใครทำได้</th></tr></thead>
+              <tbody>
+                <tr><td>ส่งขออนุมัติ</td><td>ร่าง</td><td>รออนุมัติ</td><td class="muted">ไม่</td><td>ผู้ขอเอง</td></tr>
+                <tr><td>อนุมัติ</td><td>รออนุมัติ</td><td>อนุมัติแล้ว</td><td class="muted">ไม่</td><td>แอดมิน · บริหาร · เจ้าของ</td></tr>
+                <tr><td>ไม่อนุมัติ</td><td>รออนุมัติ</td><td>ไม่อนุมัติ</td><td><strong>ใช่</strong></td><td>แอดมิน · บริหาร · เจ้าของ</td></tr>
+                <tr><td><strong>ยกเลิกการอนุมัติ</strong></td><td>อนุมัติแล้ว · ไม่อนุมัติ</td><td>กลับเป็นรออนุมัติ</td><td><strong>ใช่</strong></td><td>แอดมิน · บริหาร · เจ้าของ</td></tr>
+                <tr><td>ยกเลิกใบ</td><td>ร่าง · รออนุมัติ · อนุมัติแล้ว</td><td>ยกเลิก</td><td><strong>ใช่</strong></td><td>ผู้ขอเอง · ผู้อนุมัติ</td></tr>
+                <tr><td>สั่งซื้อแล้ว / รับของแล้ว</td><td>อนุมัติแล้ว → สั่งซื้อแล้ว</td><td>ตามลำดับ</td><td class="muted">ไม่</td><td>ผู้อนุมัติ</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p>
+          ตารางนี้เป็นตัวเดียวกับที่ UI ใช้ตัดสินว่าจะโชว์ปุ่มไหน และที่ API ใช้ตรวจสิทธิ์ —
+          ปุ่มที่เห็นบนหน้าจอจึงกดได้จริงเสมอ ไม่มีกรณีกดแล้วโดนปฏิเสธ
+          ทุกการเปลี่ยนสถานะถูกบันทึกพร้อมเหตุผล ผู้ทำ และเวลา อ่านย้อนได้ทั้งหมดในหน้ารายละเอียด
+        </p>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="advance">
+        <h2>เงินทดรองจ่ายและการเคลียร์บิล</h2>
+        <p class="lede">
+          เงินที่บริษัทโอนให้ก่อน แล้วพนักงานกลับมาเคลียร์บิล — คนละเรื่องกับใบเบิกจ่าย
+          และจงใจไม่ผูกกับใบขอซื้อ เพื่อไม่ให้เรื่องเดียวต้องเปิดสองใบ
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>ความต่างจากใบเบิกจ่าย</h4><span>ลำดับของเงิน</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th></th><th>ใบเบิกจ่าย</th><th>เงินทดรองจ่าย</th></tr></thead>
+              <tbody>
+                <tr><td>ใครออกเงินก่อน</td><td>พนักงาน</td><td><strong>บริษัท</strong></td></tr>
+                <tr><td>จำนวนขั้นตอน</td><td>ยื่น → อนุมัติ → จ่าย</td><td>ยื่น → อนุมัติ → โอน → ใช้ → เคลียร์ → กระทบยอด</td></tr>
+                <tr><td>รู้ยอดจริงเมื่อไหร่</td><td>ตั้งแต่ยื่น</td><td>ตอนเอาบิลมาเคลียร์</td></tr>
+                <tr><td>ต้องโอนเงินกันกี่ครั้ง</td><td>ครั้งเดียว</td><td>หนึ่งหรือสองครั้ง ขึ้นกับส่วนต่าง</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3>เก้าสถานะตาม state machine</h3>
+        <div class="slab">
+          <div class="slab-head"><h4>เส้นทางของเอกสารหนึ่งใบ</h4><span>lib/advance.js</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>สถานะ</th><th>ความหมาย</th><th>ใครทำต่อ</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">draft</td><td>กำลังร่างคำขอ</td><td>ผู้เบิก</td></tr>
+                <tr><td class="mono">pending_advance_approval</td><td>รอหัวหน้างานอนุมัติการเบิก</td><td>หัวหน้างาน</td></tr>
+                <tr><td class="mono">pending_payment</td><td>อนุมัติแล้ว รอการเงินโอนเงิน</td><td>ฝ่ายการเงิน</td></tr>
+                <tr class="status-row is-done"><td class="mono">advance_paid</td><td><strong>ได้รับเงินแล้ว กำลังใช้จ่าย</strong> — นับถอยหลังกำหนดเคลียร์</td><td>ผู้เบิก</td></tr>
+                <tr><td class="mono">pending_clearing_approval</td><td>ส่งบิลแล้ว รอตรวจสอบ</td><td>หัวหน้า / การเงิน</td></tr>
+                <tr><td class="mono">pending_reconcile</td><td>รอจัดการส่วนต่าง (คืนเงิน หรือ จ่ายเพิ่ม)</td><td>ฝ่ายการเงิน</td></tr>
+                <tr class="status-row is-done"><td class="mono">completed</td><td>เคลียร์ครบ ปิดรายการ</td><td>—</td></tr>
+                <tr><td class="mono">rejected / cancelled</td><td>ถูกปฏิเสธ / ถอนเรื่อง — บังคับระบุเหตุผล</td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3>สามกรณีของส่วนต่าง — ระบบคิดให้เอง</h3>
+        <div class="grid-3">
+          <div class="tile">
+            <span class="kicker">กรณีที่ 1 · ยอดตรงพอดี</span>
+            <p>
+              ไม่ต้องโอนอะไรกัน ระบบ<strong>ข้ามขั้นกระทบยอดไปปิดรายการทันที</strong>
+              เทียบกันที่ระดับสตางค์ เศษหนึ่งสตางค์จากการรวมหลายบิลจึงไม่ทำให้ต้องเปิดขั้นตอนโอนเงินเปล่า ๆ
+            </p>
+          </div>
+          <div class="tile">
+            <span class="kicker">กรณีที่ 2 · ใช้ไม่หมด</span>
+            <p>
+              ระบบแสดงยอดที่<strong>พนักงานต้องคืนบริษัท</strong> พนักงานโอนคืนแล้วแนบสลิป
+              การเงินตรวจแล้วกดปิด — แนบสลิปไม่ได้ = ปิดรายการไม่ได้
+            </p>
+          </div>
+          <div class="tile">
+            <span class="kicker">กรณีที่ 3 · ใช้เกิน</span>
+            <p>
+              ระบบแสดงยอดที่<strong>บริษัทต้องจ่ายชดเชย</strong> การเงินโอนส่วนต่างแล้วแนบสลิป
+              จึงปิดรายการได้ พนักงานไม่ต้องตามทวงเอง
+            </p>
+          </div>
+        </div>
+
+        <h3>สี่เรื่องที่ทำให้ใช้งานได้จริง</h3>
+        <ul class="plain">
+          <li>
+            <strong>ทยอยเคลียร์หลายบิล</strong> — เงินก้อนเดียวซื้อของหลายร้าน เพิ่มบิลได้ทีละใบ
+            ยอดใช้จ่ายจริงคือ<strong>ผลรวมของบิล</strong> ไม่มีช่องให้พิมพ์ยอดรวมเอง
+            ยอดจึงตรงกับหลักฐานที่แนบมาเสมอ
+          </li>
+          <li>
+            <strong>AI อ่านยอดจากรูปบิล</strong> — ถ่ายรูปแล้วระบบเติมยอด วันที่ ชื่อร้าน เลขใบกำกับภาษีให้
+            เป็นค่าตั้งต้น คนตรวจแล้วแก้ได้ · ยอดที่ AI อ่านได้ถูกเก็บ<strong>แยกคนละช่อง</strong>
+            กับที่คนกรอก ผู้ตรวจจึงเห็นทันทีว่าตัวเลขตรงกันหรือไม่
+          </li>
+          <li>
+            <strong>เตือนอัตโนมัติเมื่อเลยกำหนด</strong> — กำหนดเคลียร์ = วันที่โอน + จำนวนวันที่บริษัทตั้งไว้
+            (ค่าเริ่มต้น 7 วัน) เตือนเข้ากลุ่ม LINE แต่<strong>ไม่เกินวันละครั้ง</strong>
+            เพราะการทวงถี่เกินไปคือเสียงรบกวนที่คนเลิกอ่าน
+          </li>
+          <li>
+            <strong>ส่งออกให้บัญชี</strong> — CSV สองระดับ: รายการเบิก (สรุป) และ<strong>รายบิล</strong>
+            ซึ่งเป็นรูปแบบที่ฝ่ายบัญชีใช้ลงรายการตามหมวดค่าใช้จ่าย · มี BOM นำหน้าไฟล์
+            ภาษาไทยจึงไม่เพี้ยนเมื่อเปิดใน Excel บนวินโดวส์
+          </li>
+        </ul>
+
+        <div class="callout">
+          <span class="kicker">แยกหน้าที่ตามข้อกำหนด</span>
+          <p>
+            สิทธิ์ <code>advance.approve</code> (หัวหน้างานอนุมัติ) แยกจาก <code>advance.pay</code>
+            (ฝ่ายการเงินโอนเงินและกระทบยอด) บริษัทที่มีคนคนละคนทำจึงแบ่งงานได้จริง
+            ส่วนบริษัทเล็กที่คนเดียวถือทั้งสองสิทธิ์ก็ยังทำงานได้ตามปกติ
+            แต่ประวัติยังบันทึกแยกว่าใครทำขั้นไหน — ตรวจย้อนภายหลังได้เท่ากัน
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="ops">
+        <h2>คลังสินค้า · สถานที่ · เอเจนซี่</h2>
+        <p class="lede">
+          สามโมดูลที่ปิดงานเฟส 2–3 ให้ครบตามแผนพัฒนาในเอกสาร
+        </p>
+
+        <div class="grid-3">
+          <div class="tile">
+            <span class="kicker">คลังสินค้า</span>
+            <p>
+              รับเข้า · เบิกออก · ตัดของเสีย · ปรับยอดตามการนับจริง
+              <strong>ยอดคงเหลือคำนวณจากการเคลื่อนไหว ไม่ใช่พิมพ์ทับ</strong> —
+              เบิกเกินของที่มีไม่ได้ ถ้าของหายต้องใช้ &ldquo;ปรับยอด&rdquo; ซึ่งบังคับให้ระบุเหตุผล
+              ต้นทุนถัวเฉลี่ยถ่วงน้ำหนักคิดใหม่ทุกครั้งที่รับของ พร้อม snapshot ต้นทุน ณ เวลานั้น
+            </p>
+          </div>
+          <div class="tile">
+            <span class="kicker">สถานที่ให้เช่า</span>
+            <p>
+              ฟอร์มจองที่<strong>ตรวจวันว่างสด ๆ</strong> — เห็นคิวของวันนั้นก่อนกรอกเวลา
+              และเตือนทันทีถ้าชน กันจองซ้อนที่ระดับทรานแซกชัน สองคนกดพร้อมกันไม่รอดทั้งคู่
+              ส่วนงานที่เลิก 17:00 กับงานที่เริ่ม 17:00 <strong>ไม่นับว่าชน</strong>
+              เพราะเป็นเรื่องปกติของสถานที่ให้เช่า
+            </p>
+          </div>
+          <div class="tile">
+            <span class="kicker">เอเจนซี่การตลาด</span>
+            <p>
+              โครงการลูกค้าพร้อมงบประมาณ กำหนดส่ง และสถานะ
+              สรุปผลจากคลิปที่ผูกกับโครงการ: จำนวนโพสต์ ยอดวิว คะแนนเฉลี่ย
+              และ<strong>ต้นทุนต่อวิว</strong> — ตัวเลขที่ลูกค้าเอเจนซี่ถามถึงบ่อยที่สุด
+            </p>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">วิเคราะห์ผลงานวิดีโอด้วย AI</span>
+          <p>
+            ระบบรวมยอดวิว การมีส่วนร่วม และคะแนน แยกตามแพลตฟอร์ม ผู้ตัดต่อ และเดือน
+            จัดเป็นตารางแล้วให้ AI สรุปว่าอะไรได้ผลและควรปรับอะไร
+            <strong>ตัวเลขทั้งหมดคำนวณฝั่งเซิร์ฟเวอร์จากฐานข้อมูล โมเดลตีความอย่างเดียว ไม่ได้คิดเลขเอง</strong>
+            — ตัวเลขที่ผิดในรายงานผู้บริหารแย่กว่าไม่มีรายงาน
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="leave">
+        <h2>วันลาและปฏิทิน</h2>
+        <p class="lede">
+          หัวใจของเฟส 1 และเป็นหน้าที่พนักงานเปิดบ่อยที่สุด
+        </p>
+
+        <p>
+          จำนวนวันลาคิดเฉพาะ<strong>วันทำการ</strong> — ยื่นลาศุกร์ถึงจันทร์เท่ากับ 2 วัน ไม่ใช่ 4
+          ฟังก์ชันที่คำนวณตัวเลขนี้ถูกเรียกทั้งจากฟอร์มในเบราว์เซอร์และจากฝั่งเซิร์ฟเวอร์
+          ตัวเลขที่เห็นตอนกรอกจึงตรงกับตัวเลขที่บันทึกเสมอ ฟอร์มที่บอกว่า “2 วัน”
+          แล้วบันทึกเป็น 4 แย่กว่าไม่มีตัวอย่างให้ดูเลย
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>ปฏิทินหน้าแรกรวมทุกอย่างไว้ที่เดียว</h4><span>lib/calendar.js</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>แหล่ง</th><th>สี</th><th>ใครเห็น</th></tr></thead>
+              <tbody>
+                <tr><td>วันหยุดประจำปี + วันหยุดราชการ</td><td class="mono">แดง</td><td>ทุกคนในบริษัท</td></tr>
+                <tr><td>วันลาของทีม</td><td class="mono">ตามประเภทการลา</td><td>พนักงานเห็นของแผนกตนเอง · แอดมินเห็นทั้งบริษัท · บริหารเห็นทุกบริษัท</td></tr>
+                <tr><td>ประชุม / กำหนดส่ง / วันถ่ายทำ</td><td class="mono">ม่วง</td><td>ตามแผนกที่กำหนด</td></tr>
+                <tr><td><strong>งานหม้อโปรด</strong> (วันที่ลูกค้าต้องการอาหาร)</td><td class="mono">ส้ม</td><td>ตามสิทธิ์บริษัท</td></tr>
+                <tr><td><strong>งาน thenext vip</strong> (การจองรถตู้)</td><td class="mono">ฟ้าเข้ม</td><td>ตามสิทธิ์บริษัท</td></tr>
+                <tr><td><strong>งานเช่าสถานที่</strong> (Private Party &amp; กองถ่าย)</td><td class="mono">ม่วงเข้ม</td><td>ตามสิทธิ์บริษัท</td></tr>
+                <tr><td><strong>งานเอเจนซี่</strong> และธุรกิจที่เพิ่มในอนาคต</td><td class="mono">ตามที่ตั้งค่า</td><td>ตามสิทธิ์บริษัท</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p>
+          สี่แถวล่างมาจาก business registry — ปฏิทินไม่ได้เขียนชื่อธุรกิจไว้ในโค้ด
+          ตัวกรองสีด้านบนปฏิทินก็สร้างจากรายการสายธุรกิจที่เปิดใช้งานอยู่
+          เปิดธุรกิจใหม่แล้วมันขึ้นเองพร้อมตัวกรองของตัวเอง
+        </p>
+        <p>
+          งานจากระบบภายนอกดึงสดทุกครั้งที่เปิดปฏิทิน ถ้าระบบใดระบบหนึ่งล่ม
+          ปฏิทินยังขึ้นครบทุกอย่างที่เหลือ — ข้อมูลจากภายนอกไม่มีสิทธิ์ทำให้หน้าหลักพัง
+        </p>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="ai">
+        <h2>ผู้ช่วย AI</h2>
+        <p class="lede">
+          ผู้ช่วย AI เต็มรูปแบบที่<strong>ตอบได้ทุกเรื่อง ไม่จำกัดหัวข้อ</strong> — และรู้จักระบบที่ตัวเองอยู่ด้วย
+        </p>
+
+        <p>
+          หน้าตาเป็นแชทมาตรฐาน: รายการสนทนาด้านซ้าย ปักหมุด เปลี่ยนชื่อ ลบได้
+          คำตอบสตรีมทีละตัวอักษร กดหยุดกลางคันได้ กดสร้างคำตอบใหม่ได้ สลับโมเดล Grok กับ Gemini
+          ได้ระหว่างสนทนา รองรับ Markdown ทั้งตาราง โค้ด และรายการ
+        </p>
+
+        <p>
+          พนักงานถามอะไรก็ได้ตามปกติ — เขียนโค้ด แก้บั๊ก คณิตศาสตร์ แปลภาษา สรุปบทความ
+          เขียนแคปชัน กฎหมายแรงงาน ภาษี ความรู้ทั่วไป ไปจนถึงเรื่องคุยเล่น
+          <strong>ระบบไม่ปฏิเสธคำถามเพียงเพราะไม่เกี่ยวกับงาน</strong>
+        </p>
+
+        <div class="callout">
+          <span class="kicker">ทำไมถึงเป็น agent ไม่ใช่แค่กล่องแชท</span>
+          <p>
+            ก่อนตอบทุกครั้ง ระบบอ่านข้อมูลจริงจากฐานข้อมูลตามสิทธิ์ของคนถาม แล้วใส่ลงใน system prompt —
+            วันลาคงเหลือ วันหยุดที่จะถึงใน 90 วัน คิวอนุมัติที่ค้างอยู่ ผลงานวิดีโอเดือนนี้
+          </p>
+          <p>
+            คำถาม “ผมเหลือวันลากี่วัน” จึงได้ตัวเลขจริง ไม่ใช่ “ลองตรวจสอบกับฝ่ายบุคคลนะครับ”
+            และเพราะบริบทอ่านตามสิทธิ์ พนักงานทั่วไปถามแล้วได้ตัวเลขของตัวเองเท่านั้น
+          </p>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">ข้อจำกัดที่เหลืออยู่ — เป็นเรื่องข้อมูล ไม่ใช่หัวข้อ</span>
+          <p>
+            <strong>หนึ่ง — บริบทถูกอ่านด้วยสิทธิ์ของผู้ถามเสมอ</strong> ใช้ตัวกรองชุดเดียวกับที่ REST API ใช้
+            ช่องแชทจึงไม่กลายเป็นทางลัดข้ามระบบสิทธิ์ พนักงานถามหาข้อมูลของคนอื่นก็ยังไม่เห็น
+          </p>
+          <p>
+            <strong>สอง — ห้ามเดาตัวเลขหรือชื่อคนของบริษัทที่ไม่มีในบริบท</strong>
+            ถ้าไม่มีข้อมูลต้องบอกตรง ๆ แล้วชี้ว่าให้ไปดูหน้าไหน · ข้อห้ามนี้ใช้เฉพาะข้อมูลของบริษัท
+            ความรู้ทั่วไปนอกระบบตอบได้เต็มที่ตามปกติ
+          </p>
+          <p class="muted">
+            เงินเดือน เลขบัตรประชาชน และเลขบัญชีธนาคาร<strong>ไม่ถูกใส่ลงบริบท</strong>แม้ผู้ถามจะเป็นระดับบริหาร
+            — ไม่จำเป็นต่อการตอบคำถามงานออฟฟิศ และจะไปค้างอยู่ใน chat log (PDPA ข้อ 9)
+          </p>
+        </div>
+
+        <h3>ประวัติบน Cloudflare D1 <span class="chip chip-done">เชื่อมต่อแล้ว</span></h3>
+        <p>
+          แอปรันบน Node ไม่ใช่ Workers จึงไม่มี D1 binding ให้เรียก ทุกคำสั่งยิงผ่าน REST query API
+          ด้วย API token ที่มีสิทธิ์ <code>D1 → Edit</code>
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>สถานะปัจจุบัน</h4><span>npm run d1:check</span></div>
+          <div class="scroller">
+            <table>
+              <tbody>
+                <tr><td>ฐานข้อมูล</td><td class="mono">office</td></tr>
+                <tr><td>ภูมิภาค</td><td>APAC</td></tr>
+                <tr><td>ตาราง</td><td class="mono">ai_conversations · ai_messages</td></tr>
+                <tr><td>ทดสอบล่าสุด</td><td>เชื่อมต่อสำเร็จ ~345 ms</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">ตั้งค่าได้จากหน้าเว็บแล้ว</span>
+          <p>
+            หน้า <strong>ตั้งค่าระบบ → ประวัติแชท AI</strong> ทำได้ครบในที่เดียว:
+            กรอกค่าเชื่อมต่อ · <strong>ทดสอบการเชื่อมต่อ</strong> ·
+            <strong>สร้างตารางบน D1</strong> · <strong>ย้ายประวัติเดิมขึ้น D1</strong>
+            — ไม่ต้องติดตั้ง wrangler ไม่ต้องเข้าเซิร์ฟเวอร์ ไม่ต้องรีสตาร์ท
+          </p>
+          <p>
+            API Token ถูกเข้ารหัส AES-256-GCM ก่อนบันทึกลงตาราง <code>system_settings</code>
+            หน้าจอเห็นแค่ <code>••••ed9e</code> — ค่าเต็มไม่เคยถูกส่งกลับมาที่เบราว์เซอร์
+          </p>
+          <p class="muted">
+            ค่าที่กรอกในหน้าเว็บถูกใช้ก่อนค่าใน <code>.env</code> เสมอ ส่วน <code>.env</code>
+            เหลือไว้สำหรับการ deploy อัตโนมัติ · ถ้ายังไม่ตั้งค่า D1 ระบบจะเก็บลง PostgreSQL
+            ในตารางที่มีคอลัมน์เหมือนกันทุกช่อง แล้วย้ายขึ้น D1 ทีหลังได้
+          </p>
+        </div>
+
+        <h3>โมเดลที่ทดสอบแล้วว่าเรียกได้จริง</h3>
+        <div class="slab">
+          <div class="slab-head"><h4>ผลทดสอบ</h4><span>npm run ai:check</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>ผู้ให้บริการ</th><th>โมเดล</th><th>เวลาตอบ</th><th>สถานะ</th></tr></thead>
+              <tbody>
+                <tr class="status-row is-done"><td>xAI</td><td class="mono">grok-4</td><td class="n">~2.0 วิ</td><td><span class="chip chip-done">ใช้ได้</span></td></tr>
+                <tr class="status-row is-done"><td>xAI</td><td class="mono">grok-3-mini</td><td class="n">~2.1 วิ</td><td><span class="chip chip-done">ใช้ได้</span></td></tr>
+                <tr class="status-row is-done"><td>Google</td><td class="mono">gemini-flash-latest</td><td class="n">~2.5 วิ</td><td><span class="chip chip-done">ใช้ได้</span></td></tr>
+                <tr class="status-row is-done"><td>Google</td><td class="mono">gemini-pro-latest</td><td class="n">~2.7 วิ</td><td><span class="chip chip-done">ใช้ได้</span></td></tr>
+                <tr class="status-row is-done"><td>Google</td><td class="mono">gemini-3.7-flash</td><td class="n">~1.6 วิ</td><td><span class="chip chip-done">ใช้ได้</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p class="muted">
+          ชื่อรุ่นของ Gemini เปลี่ยนบ่อยและรุ่นเก่าถูกปิดไม่ให้ผู้ใช้ใหม่เรียก —
+          <code>gemini-2.5-pro</code> ที่ตั้งไว้ตอนแรกตอบ 404 &ldquo;no longer available to new users&rdquo;
+          จึงเปลี่ยนมาใช้ alias <code>-latest</code> ที่ Google ชี้ไปยังรุ่นที่ใช้ได้เสมอ
+          และเพิ่มคำสั่งตรวจที่ยิงคำถามจริงหนึ่งครั้งต่อโมเดล เพราะการมีค่าใน <code>.env</code>
+          ไม่ได้แปลว่าเรียกได้
+        </p>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="integration">
+        <h2>หม้อโปรด + thenext vip</h2>
+        <p class="lede">
+          สองระบบที่รันธุรกิจอยู่แล้ว เชื่อมด้วยการ<strong>อ่านฐานข้อมูลเดิมโดยตรง</strong> ไม่ผ่าน API
+          และเป็นการอ่านอย่างเดียว
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>สองธุรกิจหลังการรวมฐานข้อมูล</h4><span>lib/van.js · lib/catering.js</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th></th><th>thenext vip (รถตู้)</th><th>หม้อโปรด (catering)</th></tr></thead>
+              <tbody>
+                <tr><td>Stack เดิม</td><td>Next.js 16 + Prisma 7</td><td>NestJS 10 + TypeORM</td></tr>
+                <tr><td>ฐานข้อมูลเดิม</td><td class="mono">carcar (MySQL)</td><td class="mono">catering (MySQL)</td></tr>
+                <tr><td>ตอนนี้อยู่ที่</td><td colspan="2"><strong>PostgreSQL เดียวกับระบบหลังบ้าน</strong> — query ผ่าน Prisma ตรง ๆ</td></tr>
+                <tr><td class="n">ตารางที่ยกมา</td><td>7 ตาราง</td><td>30 ตาราง</td></tr>
+                <tr>
+                  <td>ครอบคลุมอะไร</td>
+                  <td>การจอง (5 สถานะ + ตรวจจองชนกัน) · ทริปพร้อมต้นทุน–กำไร ·
+                      คนขับพร้อมสถิติ · ลูกค้า · ซ่อมบำรุง · รถพร้อมพารามิเตอร์ต้นทุน</td>
+                  <td>CRM · ใบเสนอราคาแบบมีเวอร์ชัน · ออเดอร์ + state machine ·
+                      วัตถุดิบ + ล็อต FEFO + ของเสีย · เมนู + สูตรแบบมีเวอร์ชัน ·
+                      ล็อตผลิต · ชำระเงิน · จัดส่ง · ออเดอร์ประจำ · ความเห็นลูกค้า</td>
+                </tr>
+                <tr>
+                  <td>สถานะข้อมูล</td>
+                  <td><span class="chip chip-done">พร้อมนำเข้า</span> 50 การจอง · 88 ทริป · รถ 3 คัน</td>
+                  <td><span class="chip chip-partial">รอสิทธิ์ remote</span> ฐานข้อมูลอยู่ localhost ของเซิร์ฟเวอร์นั้น</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">ตรรกะธุรกิจที่ยกมาด้วย ไม่ใช่แค่ข้อมูล</span>
+          <p>
+            <strong>ตรวจการจองชนกัน</strong> — รถหรือคนขับคันเดียวถูกจองซ้อนช่วงเวลาหรือไม่
+            เป็นข้อผิดพลาดที่แพงที่สุดของธุรกิจนี้ ระบบเดิมเช็คก่อนบันทึกทุกครั้ง และที่นี่ก็เช่นกัน
+          </p>
+          <p>
+            <strong>FEFO ไม่ใช่ FIFO</strong> — ของสดถูกใช้ตามวันหมดอายุที่ใกล้ที่สุดก่อน
+            ไม่ใช่ตามลำดับที่รับเข้า index บนล็อตถูกออกแบบมาเพื่อ query นี้โดยเฉพาะ
+          </p>
+          <p>
+            <strong>ต้นทุนต้อง snapshot</strong> — บันทึกต้นทุนต่อหน่วย ณ เวลาที่ใช้วัตถุดิบ
+            ไม่ join ล็อตย้อนหลัง ไม่งั้นกำไรของงานเมื่อสามเดือนก่อนจะเปลี่ยนเมื่อราคาของวันนี้เปลี่ยน
+          </p>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">สูตรต้นทุนรถตู้คัดลอกมาตรง ๆ</span>
+          <p>
+            ต้นทุนทริป = ค่าเสื่อม/วัน + ค่าใช้จ่ายอื่น/วัน + ค่าน้ำมัน + ทางด่วน + ค่าแรงคนขับ + OT
+            และกำไร = ราคาที่เสนอ − ต้นทุนรวม — ใช้สูตรเดียวกับระบบเดิมทุกตัวแปร
+            ตัวเลขในหน้ารวมจึงตรงกับที่ทีมเห็นในระบบเดิมทุกหลัก ไม่ต้องมานั่งเถียงกันว่าเลขไหนถูก
+          </p>
+          <p class="muted">
+            หน้ารวมเพิ่มคอลัมน์ &ldquo;กำไรสุทธิ&rdquo; ที่หักค่าซ่อมบำรุงของเดือนนั้นออกอีกชั้น
+            ซึ่งระบบเดิมไม่ได้แสดงไว้
+          </p>
+        </div>
+
+        <p>
+          หลังนำเข้าข้อมูลแล้ว ทั้งสองโดเมนอยู่ในฐานเดียวกับระบบหลังบ้าน จึง join กับข้อมูล
+          บริษัท–พนักงานได้ตรง ๆ และป้อนเข้าปฏิทินหน้าแรกกับผู้ช่วย AI โดยไม่ต้องยิงข้ามฐาน
+        </p>
+        <div class="callout">
+          <span class="kicker">ช่วงเปลี่ยนผ่าน</span>
+          <p>
+            ระบบเดิมทั้งสองยังรันอยู่ ทีมจึงยังทำงานที่นั่นได้ตามปกติระหว่างทดสอบ
+            สคริปต์นำเข้ารันซ้ำได้ (<code>ON CONFLICT DO NOTHING</code>) จึงดึงข้อมูลใหม่มาเพิ่มได้เรื่อย ๆ
+            จนกว่าจะพร้อมสลับมาใช้ระบบนี้เป็นหลัก
+          </p>
+          <p class="muted">
+            เมื่อสลับมาใช้ที่นี่เต็มตัวแล้ว ควรตั้งระบบเดิมเป็นอ่านอย่างเดียว
+            เพื่อไม่ให้เกิดข้อมูลสองชุดที่ไม่ตรงกัน
+          </p>
+        </div>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="ui">
+        <h2>ระบบดีไซน์ UI</h2>
+        <p class="lede">
+          Clean Corporate — ออกแบบสำหรับคนที่นั่งอยู่กับระบบนี้ทั้งวัน ไม่ใช่คนที่แวะดูสามนาที
+        </p>
+
+        <div class="swatches" role="img" aria-label="ชุดสีหลักของระบบ">
+          <span class="sw"><i style="background:#1d4ed8"></i>#1D4ED8 หลัก</span>
+          <span class="sw"><i style="background:#0f172a"></i>#0F172A ตัวอักษร</span>
+          <span class="sw"><i style="background:#f1f5f9"></i>#F1F5F9 พื้น</span>
+          <span class="sw"><i style="background:#16a34a"></i>#16A34A อนุมัติ</span>
+          <span class="sw"><i style="background:#ea580c"></i>#EA580C รอดำเนินการ</span>
+          <span class="sw"><i style="background:#dc2626"></i>#DC2626 ปฏิเสธ / วันหยุด</span>
+        </div>
+
+        <ul class="plain">
+          <li><strong>Sidebar ซ้าย + topbar</strong> — เมนูสร้างจากตารางสิทธิ์ พนักงานเห็นเฉพาะที่กดได้จริง</li>
+          <li><strong>การ์ดขาวบนพื้นเทาอ่อน</strong> ตารางแน่นแต่ยังหายใจได้ ตัวเลขใช้ตัวเลขความกว้างเท่ากันทุกตัว ตัวเลขในคอลัมน์จึงไม่ขยับตอน re-render</li>
+          <li><strong>สีมีความหมายเสมอ</strong> — บอกสถานะและประเภทการลา ไม่ได้ใช้เพื่อความสวย</li>
+          <li><strong>ฟอนต์ Noto Sans Thai</strong> เพราะแสดงสระบนและวรรณยุกต์ครบในขนาดเล็ก ซึ่งฟอนต์ระบบมักตัดหัว</li>
+          <li><strong>วันที่เป็น พ.ศ. ทุกที่</strong> เงินเป็นบาทพร้อมคั่นหลักพัน — ผ่านฟังก์ชันกลางชุดเดียว รูปแบบจึงไม่เพี้ยนข้ามหน้าจอ</li>
+          <li><strong>โหมดมืด</strong> ใช้ชุดสีเดียวกันแต่สลับพื้น เพราะช่วงปิดงบมีคนใช้ระบบตอนสี่ทุ่ม</li>
+        </ul>
+      </section>
+
+      <!-- ────────────────────────────────────────────────────────────── -->
+      <section id="next">
+        <h2>ขั้นตอนถัดไป</h2>
+        <p class="lede">
+          เหลืออย่างเดียวที่ต้องได้จากฝั่งคุณ แล้วระบบจะครบตามเอกสารเฟส 1 ทันที
+        </p>
+
+        <div class="slab">
+          <div class="slab-head"><h4>สิ่งที่รออยู่</h4><span>ใส่ใน .env แล้วรีสตาร์ท</span></div>
+          <div class="scroller">
+            <table>
+              <thead><tr><th>ต้องการ</th><th>เพื่อ</th><th>ตอนนี้เป็นอย่างไร</th></tr></thead>
+              <tbody>
+                <tr class="status-row is-done">
+                  <td class="mono">Trusted Sources</td>
+                  <td>ให้เครื่องเข้าถึง PostgreSQL ได้</td>
+                  <td>
+                    <span class="chip chip-done">เปิดแล้ว</span>
+                    ย้ายข้อมูลครบ · ชุดทดสอบ 41 รายการรันบน PostgreSQL ผ่านหมด
+                  </td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td class="mono">CATERING_DATABASE_URL</td>
+                  <td>นำเข้าข้อมูลหม้อโปรดเข้า cloud db</td>
+                  <td><strong>ยังติดอยู่</strong> — ต้องเปิดสิทธิ์ remote ให้ user แบบ SELECT อย่างเดียวก่อน</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td class="mono">CLOUDFLARE_*<br>D1_DATABASE_ID</td>
+                  <td>ประวัติแชท AI บน Cloudflare D1</td>
+                  <td><span class="chip chip-done">ตั้งแล้ว</span> ฐาน <code>office</code> · ตารางสร้างแล้ว</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td class="mono">XAI_API_KEY<br>GEMINI_API_KEY</td>
+                  <td>ผู้ช่วย AI</td>
+                  <td><span class="chip chip-done">ตั้งแล้ว</span> ทดสอบผ่านทั้ง 5 โมเดล</td>
+                </tr>
+                <tr class="status-row is-done">
+                  <td class="mono">R2_*</td>
+                  <td>เก็บไฟล์วิดีโอและเอกสารพนักงาน</td>
+                  <td><span class="chip chip-done">ตั้งแล้ว</span> bucket <code>office</code> · CDN พร้อม</td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td class="mono">LINE_CHANNEL_ACCESS_TOKEN<br>+ Group ID จริง</td>
+                  <td>ส่ง Flex Message เข้ากลุ่ม</td>
+                  <td>บันทึกลง log เป็น <code>skipped</code> — flow ทดสอบได้ครบโดยไม่ต้องมี LINE OA</td>
+                </tr>
+                <tr class="status-row is-partial">
+                  <td class="mono">APP_URL</td>
+                  <td>สร้างลิงก์ที่ส่งให้ลูกค้าเซ็นใบเสนอราคา</td>
+                  <td>ใช้ origin ของ request แทน — อาจได้ URL ผิดถ้าอยู่หลัง reverse proxy</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">ก่อนขึ้นใช้งานจริง</span>
+          <p>
+            เปลี่ยน <code>JWT_SECRET</code>, <code>REFRESH_SECRET</code>, <code>ENCRYPTION_KEY</code>
+            และรหัสผ่านของทุกบัญชี — โดยเฉพาะ <code>admin</code> / <code>admin123</code>
+            ซึ่งเป็นรหัสสำหรับตั้งระบบเท่านั้น
+          </p>
+        </div>
+
+        <h3>เรื่องเดียวที่ยังติดอยู่</h3>
+
+        <div class="callout">
+          <span class="kicker">เปิดสิทธิ์อ่านฐานข้อมูลหม้อโปรด</span>
+          <p>
+            ฐานข้อมูล <code>catering</code> อยู่ที่ localhost ของเซิร์ฟเวอร์นั้น จึงต่อจากที่นี่ไม่ได้
+            ตารางทั้ง 30 ตารางถูกสร้างรอไว้แล้วและสคริปต์นำเข้าพร้อมใช้ เหลือเปิดทางให้อ่าน:
+          </p>
+          <ol class="plain" style="list-style: decimal;">
+            <li>สร้าง MySQL user แบบอ่านอย่างเดียว (<code>GRANT SELECT ON catering.*</code>)</li>
+            <li>เปิดพอร์ต 3306 ให้เฉพาะ IP ของเครื่องที่รันการนำเข้า</li>
+            <li>
+              ใส่ connection string ที่หน้า <strong>ตั้งค่าระบบ</strong> หรือใน <code>.env</code>
+              แล้วรัน <code>npm run import:catering</code>
+            </li>
+          </ol>
+          <p class="muted">
+            การนำเข้าอ่านอย่างเดียวจากฝั่งต้นทาง จึงใช้ user ที่มีสิทธิ์ SELECT อย่างเดียวได้
+            และหลังนำเข้าเสร็จลบค่านี้ทิ้งได้ · ขั้นตอนเดียวกันแสดงอยู่บนหน้าหม้อโปรดในระบบด้วย
+          </p>
+        </div>
+
+        <div class="callout">
+          <span class="kicker">ตรวจแผนย้ายไว้ล่วงหน้าแล้ว</span>
+          <p>
+            ระหว่างที่ยังต่อฐานข้อมูลต้นทางไม่ได้ <code>npm run check:catering-map</code>
+            อ่านไฟล์ migration ของระบบเดิมมาเทียบกับตาราง <code>ctr_*</code> บน PostgreSQL
+            เพื่อจับสองอย่างที่ตอนย้ายจริงจะเงียบ: คอลัมน์ที่แม็พไม่ตรงชื่อ (ข้อมูลหายโดยไม่เตือน)
+            และคอลัมน์ที่บังคับให้มีค่าแต่ไม่มีใครส่งค่าให้ (ทุกแถวจะ insert ไม่ผ่าน)
+          </p>
+          <p>
+            รอบแรกเจอ <strong>13 คอลัมน์ที่จะหายไปเงียบ ๆ</strong> — เช่น
+            <code>customers.image_url</code>, <code>orders.required_by_time</code>,
+            <code>deliveries.time_window_start/end</code>, <code>payments.account_last4</code> —
+            แก้ schema และแผนย้ายแล้ว ตอนนี้ทั้ง 30 ตารางผ่านหมด
+            พอเปิดสิทธิ์อ่านได้ก็รันนำเข้าได้เลยโดยไม่ต้องเสียเที่ยว
+          </p>
+        </div>
+
+        <h3>งานพัฒนาลำดับถัดไป</h3>
+        <ul class="plain">
+          <li>หน้ารับคำเชิญ + ส่งอีเมล เพื่อปิดเฟส 1 ให้ครบตามเอกสาร</li>
+          <li>ภาษีหัก ณ ที่จ่ายอัตโนมัติในสลิป (ต้องเก็บค่าลดหย่อนรายบุคคลก่อน)</li>
+          <li>ส่งรายการที่ปิดแล้วเข้าโปรแกรมบัญชีผ่าน API (ตอนนี้ส่งออกเป็น CSV ให้นำเข้าเอง)</li>
+          <li>ตั้ง cron ยิง <code>/api/cash-advance/reminders</code> วันละครั้ง — ตอนนี้กดจากหน้าจอได้แล้ว</li>
+          <li>Multipart upload สำหรับไฟล์วิดีโอเกิน 5 GB</li>
+        </ul>
+      </section>
+
+      <footer>
+        <p>
+          เอกสารนี้อัปเดตล่าสุดวันที่ 20 สิงหาคม 2569 · ชุดทดสอบอัตโนมัติ <strong>164 รายการ</strong>
+          รันบน PostgreSQL แล้วผ่านทั้งหมด — ระบบหลังบ้าน 41 · รถตู้/หม้อโปรด/D1/AI 21 ·
+          เบิกจ่าย–คลัง–สถานที่–เอเจนซี่ 43 · เงินทดรองจ่ายและการเคลียร์บิล 46 ·
+          การเตือนและ OCR 13 · รายละเอียดการติดตั้งและตัวแปรทั้งหมดอยู่ใน <code>README.md</code> ·
+          การตั้งค่า Cloudflare D1 อยู่ใน <code>docs/D1-SETUP.md</code>
+        </p>
+      </footer>
+
+    </main>
+  </div>
+</div>

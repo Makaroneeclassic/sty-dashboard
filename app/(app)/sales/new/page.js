@@ -1,0 +1,91 @@
+import { prisma } from '@/lib/db';
+import { getSession, crossCompany } from '@/lib/session';
+import { viewingCompanyId } from '@/lib/company-filter';
+import { serialise, isUuid } from '@/lib/json';
+import { formatBaht } from '@/lib/thai';
+import { PageHeader } from '@/components/ui';
+import SalesForm from './SalesForm';
+
+export const dynamic = 'force-dynamic';
+export const metadata = { title: 'สร้างเอกสารขาย' };
+
+export default async function NewSalesDocPage({ searchParams }) {
+  const session = await getSession();
+  const sp = await searchParams;
+  // ใครที่ถือสิทธิ์ "ออกเอกสารขาย" ขอบเขตทุกบริษัท เลือกออกในนามบริษัทไหนก็ได้
+  // — คนอื่นได้เฉพาะบริษัทตัวเอง (กติกาเดียวกับที่ POST /api/sales ใช้)
+  const canPickCompany = crossCompany(session, 'sales.create');
+
+  const companies = await prisma.company.findMany({
+    where: canPickCompany ? { isActive: true } : { id: session.companyId },
+    orderBy: { code: 'asc' },
+  });
+
+  /**
+   * ตั้งต้นเป็นบริษัทที่เลือกไว้บนแถบบนสุด — บริษัทที่ออกเอกสารเป็นตัวกำหนดว่าใบนี้
+   * เป็นใบกำกับภาษี (จด VAT) หรือใบเสร็จธรรมดา และกินเลขที่เอกสารของชุดไหน
+   * ออกผิดนิติบุคคลแล้วแก้ย้อนหลังไม่ได้ จึงต้องเดาตามสิ่งที่ผู้ใช้กำลังดูอยู่
+   */
+  const viewingId = await viewingCompanyId(session, 'sales.create');
+  const prefill = await filmPrefill(sp?.filmEstimate, companies);
+  const defaultCompanyId =
+    prefill?.companyId ?? (companies.some((c) => c.id === viewingId) ? viewingId : session.companyId);
+
+  return (
+    <div className="max-w-6xl">
+      <PageHeader
+        title="สร้างเอกสารขาย"
+        description="เลือกบริษัทที่ออกเอกสาร ระบบจะเติมหัวบริษัท เลขผู้เสียภาษี ที่อยู่ เงื่อนไข และการตั้งค่า VAT ให้อัตโนมัติ"
+      />
+      <SalesForm
+        companies={serialise(companies)}
+        defaultCompanyId={defaultCompanyId}
+        defaultType={sp?.type ?? 'quotation'}
+        prefill={prefill ? serialise(prefill) : null}
+      />
+    </div>
+  );
+}
+
+/**
+ * เติมฟอร์มจากใบประเมินของเครื่องคำนวณฟิล์ม (/film) — ลูกค้า รายการ เซล และสายธุรกิจ
+ *
+ * ใบประเมินที่ออกใบเสนอราคาไปแล้วไม่เติมซ้ำ (กดย้อนกลับแล้วกดออกอีกรอบจะได้ฟอร์มเปล่า
+ * ดีกว่าได้ใบเสนอราคาสองใบของงานเดียว) · ต้องเป็นบริษัทที่ผู้ใช้ออกเอกสารได้
+ */
+async function filmPrefill(estimateId, companies) {
+  if (!estimateId || !isUuid(estimateId)) return null;
+  const est = await prisma.filmEstimate.findUnique({ where: { id: estimateId } });
+  if (!est || est.documentId || !companies.some((c) => c.id === est.companyId)) return null;
+
+  const sqft = Number(est.sqft);
+  const extras = [
+    `พื้นที่ติดตั้ง ${sqft.toLocaleString('th-TH')} ตร.ฟ.`,
+    Number(est.removalSqft) > 0 ? `ลอกฟิล์มเก่า ${Number(est.removalSqft).toLocaleString('th-TH')} ตร.ฟ.` : null,
+    Number(est.scaffoldSqft) > 0 ? `งานที่สูง/นั่งร้าน ${Number(est.scaffoldSqft).toLocaleString('th-TH')} ตร.ฟ.` : null,
+    'รวมค่าแรงช่างและค่าเดินทาง',
+  ].filter(Boolean);
+  const margin = Number(est.offeredPrice) > 0 ? ((Number(est.offeredPrice) - Number(est.netCost)) / Number(est.offeredPrice)) * 100 : 0;
+
+  return {
+    companyId: est.companyId,
+    form: {
+      customerName: est.customerName,
+      businessLine: 'film',
+      notes: est.note ?? '',
+      internalNotes: `จากเครื่องคำนวณฟิล์ม · ต้นทุนสุทธิ ${formatBaht(est.netCost)} · ราคาแนะนำ ${formatBaht(est.suggestedPrice)} · margin ก่อนค่าคอม ${margin.toFixed(1)}%`,
+    },
+    items: [
+      {
+        name: `ติดตั้งฟิล์มกรองแสง ${est.productName}`,
+        description: extras.join(' · '),
+        quantity: 1,
+        unitLabel: 'งาน',
+        unitPrice: Number(est.offeredPrice),
+        discountAmount: 0,
+        isVatExempt: false,
+      },
+    ],
+    extra: { filmEstimateId: est.id, salesAgentId: est.salesAgentId },
+  };
+}

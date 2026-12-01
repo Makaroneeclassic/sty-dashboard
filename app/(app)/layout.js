@@ -1,0 +1,119 @@
+import { redirect } from 'next/navigation';
+import AppShell from '@/components/AppShell';
+import { getSession } from '@/lib/session';
+import { visibleNav } from '@/lib/nav';
+import { can, roleLabel, scopeOf } from '@/lib/rbac';
+import { photoUrl } from '@/lib/photos';
+import { currentCompanyView } from '@/lib/company-filter';
+import { serialise } from '@/lib/json';
+import { prisma } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * Authenticated frame. Middleware has already rejected anonymous requests; the
+ * redirect here is the belt-and-braces case where the cookie expires between
+ * the middleware check and this render.
+ */
+export default async function AppLayout({ children }) {
+  const session = await getSession();
+  if (!session) redirect('/login');
+
+  // ส่ง session ทั้งก้อน ไม่ใช่แค่ role — เมนูจึงสะท้อนสิทธิ์รายบุคคลที่เขียนทับไว้
+  // ตรงกับที่ API จะอนุญาตจริง ไม่มีเมนูที่กดแล้วเจอ 403
+  const sections = visibleNav(session, can);
+
+  // The bell counts what this user can actually act on: approvers see their
+  // queue, everyone else sees their own requests still awaiting a decision.
+  let pendingCount = 0;
+  try {
+    pendingCount = await prisma.leaveRequest.count({
+      where: can(session, 'leave.approve')
+        ? {
+            status: 'pending',
+            ...(session.role === 'management' || session.role === 'owner' ? {} : { companyId: session.companyId }),
+          }
+        : {
+            status: 'pending',
+            // uuid ที่ไม่มีวันตรงกับแถวไหน — สตริงธรรมดาทำให้ PostgreSQL ปฏิเสธทั้ง query
+            employeeId: session.employeeId ?? '00000000-0000-0000-0000-000000000000',
+          },
+    });
+  } catch {
+    pendingCount = 0; // a dashboard badge is never worth a 500
+  }
+
+  /**
+   * โลโก้และชื่อบริษัทที่ขึ้นมุมซ้ายบน — อ่านจากโปรไฟล์บริษัท ไม่ได้เก็บใน session
+   * เพราะ session มีอายุเป็นชั่วโมง เปลี่ยนแล้วต้องเห็นทันที ไม่ใช่รอเข้าระบบใหม่
+   *
+   * ชื่อบริษัทเคยอ่านจาก session.companyName ซึ่งถูกฝังไว้ใน token ตอนล็อกอิน —
+   * เปลี่ยนชื่อบริษัทแล้วคนที่ยังไม่ออกจากระบบจะเห็นชื่อเก่าค้างอยู่ทั้งระบบ
+   */
+  let companyLogoUrl = null;
+  let companyName = session.companyName;
+  try {
+    const company = await prisma.company.findUnique({
+      where: { id: session.companyId },
+      select: { logoKey: true, name: true },
+    });
+    companyLogoUrl = photoUrl(company?.logoKey);
+    if (company?.name) companyName = company.name;
+  } catch {
+    companyLogoUrl = null; // โลโก้ไม่คุ้มกับการทำให้ทั้งระบบเปิดไม่ได้
+  }
+
+  /**
+   * บริษัทที่เลือกได้และที่กำลังดูอยู่ — ตัดสินที่เซิร์ฟเวอร์เหมือนเมนู
+   *
+   * คืนรายการว่างให้คนที่ scope พาไปบริษัทเดียวอยู่แล้ว ตัวเลือกจึงเงียบไปเอง
+   * ไม่ต้องให้คอมโพเนนต์ฝั่งเบราว์เซอร์รู้จักตาราง RBAC
+   */
+  /**
+   * ตัวเลือกบนแถบบนต้องขึ้นให้ทุกคนที่คุกกี้บริษัทมีผลกับเขา ไม่ใช่เฉพาะคนที่เห็น
+   * หน้าแรกข้ามบริษัท — พนักงานที่ได้สิทธิ์รายบุคคลระดับ "ทุกบริษัท" แค่บางเรื่อง
+   * (เช่นเงินเดือน/OT) เลือกบริษัทจากช่องในหน้าเงินเดือนแล้วคุกกี้ไปกรองหน้า OT ต่อ
+   * โดยไม่มีตัวเลือกให้เห็นหรือเปลี่ยนกลับ หน้าจึงว่างเปล่าแบบหาสาเหตุไม่เจอ
+   */
+  const viewPermission =
+    scopeOf(session, 'dashboard.view') === 'all'
+      ? 'dashboard.view'
+      : (Object.keys(session.perms ?? {}).find((p) => scopeOf(session, p) === 'all') ?? 'dashboard.view');
+
+  let companyView = { companies: [], companyId: null };
+  try {
+    companyView = await currentCompanyView(session, viewPermission);
+  } catch {
+    companyView = { companies: [], companyId: null }; // ตัวเลือกบริษัทไม่คุ้มกับการทำให้ทุกหน้าเปิดไม่ได้
+  }
+
+  const viewing = companyView.companies.find((c) => c.id === companyView.companyId) ?? null;
+
+  const user = {
+    id: session.sub,
+    name: session.name,
+    email: session.email,
+    role: session.role,
+    roleLabel: roleLabel(session.role),
+    companyName,
+    companyLogoUrl,
+    // ชื่อที่ขึ้นใต้ชื่อหน้า: บริษัทที่ "เลือกดูอยู่" ไม่ใช่บริษัทที่บัญชีผูกไว้ —
+    // ผู้บริหารที่เลือกดูทั้งเครืออ่านป้ายชื่อบริษัทเดียวเป็นขอบเขตของตัวเลขผิด
+    viewingLabel:
+      companyView.companies.length > 1
+        ? (viewing?.name ?? `ทุกบริษัทในเครือ (${companyView.companies.length} บริษัท)`)
+        : companyName,
+  };
+
+  return (
+    <AppShell
+      user={user}
+      sections={sections}
+      pendingCount={pendingCount}
+      companies={serialise(companyView.companies)}
+      companyId={companyView.companyId}
+    >
+      {children}
+    </AppShell>
+  );
+}

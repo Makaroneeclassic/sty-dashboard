@@ -1,0 +1,4510 @@
+// =============================================================================
+// Multi-Business System — Prisma schema (PostgreSQL 18)
+//
+// สร้างตาม "ระบบหลังบ้าน-Multi-Business-System-Design-2.md" v1.2
+//
+// เดิมรันบน MySQL 8 แล้วย้ายมาที่ PostgreSQL บน DigitalOcean
+// การแปลงชนิดข้อมูลทำโดย scripts/to-postgres.mjs ซึ่งเก็บไว้เป็นหลักฐานว่าแปลงอะไรบ้าง:
+//   CHAR(36)     -> uuid            (เล็กกว่าครึ่งหนึ่ง index เร็วกว่า)
+//   DATETIME(3)  -> timestamptz(3)  (เก็บ UTC พร้อม timezone จริง)
+//   MEDIUMTEXT   -> text            (PostgreSQL มี text ชนิดเดียว)
+//   JSON         -> jsonb           (Prisma แมปให้เอง)
+//
+// ขอบเขตข้อมูล: ทุกตารางธุรกิจมี `companyId` — query ต้องกรองด้วยเสมอ
+// ดู lib/session.js ที่แปลง role เป็นขอบเขตบริษัทที่มองเห็นได้
+//
+// โดเมนในไฟล์นี้:
+//   1–11  ระบบหลังบ้านกลาง (HR · การเงิน · เอกสารขาย · OT · PR · AI · audit)
+//   12    รถตู้ thenext vip — ย้ายเข้ามาจากฐานข้อมูล carcar
+//   13    หม้อโปรด catering — ย้ายเข้ามาจากฐานข้อมูล catering
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Prisma 7: the connection URL lives in prisma.config.ts (for the CLI) and is
+// handed to PrismaClient as a driver adapter at runtime — see lib/db.js.
+datasource db {
+  provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+/// Role ตามเอกสารข้อ 1.3 — บริหาร / แอดมิน / พนักงานบริษัท
+/// เพิ่ม owner (เจ้าของระบบ) ไว้เหนือ management สำหรับผู้ดูแลบัญชีสูงสุด
+enum Role {
+  owner // เจ้าของระบบ — ทุกบริษัท + ตั้งค่าระดับระบบ + จัดการ role อื่น
+  management // บริหาร  — ทุกบริษัท, อนุมัติทุกอย่าง
+  admin // แอดมิน  — บริษัทตนเอง, จัดการพนักงาน/อนุมัติ
+  employee // พนักงาน — ข้อมูลตนเอง
+  /// ผู้ตรวจบัญชี — บุคคลภายนอกที่เข้ามาตรวจเอกสาร **อ่านอย่างเดียวทุกหน้า**
+  /// ไม่ผูกกับพนักงาน ไม่มีสิทธิ์สร้าง แก้ อนุมัติ หรือลบอะไรเลย และตั้งวันหมดอายุได้
+  auditor
+}
+
+enum UserStatus {
+  active
+  suspended
+  invited
+}
+
+enum LeaveStatus {
+  pending
+  approved
+  rejected
+  cancelled
+}
+
+enum ExpenseStatus {
+  draft
+  pending
+  approved
+  rejected
+  paid
+  cancelled // ผู้ยื่นถอนเรื่องเอง หรือผู้อนุมัติปิดใบที่ไม่ใช้แล้ว
+}
+
+/// สถานะใบเบิก OT — ต้องผ่าน approved ก่อนจึงจะไหลเข้ารอบเงินเดือน
+enum OvertimeStatus {
+  pending // ยื่นแล้ว รอแอดมินยืนยัน
+  approved // แอดมินยืนยันแล้ว — พร้อมเข้ารอบคิดเงินเดือน
+  rejected // ไม่อนุมัติ
+  cancelled // พนักงานยกเลิกเอง
+  paid // จ่ายไปแล้วในสลิปรอบใดรอบหนึ่ง (ล็อก แก้ไม่ได้)
+}
+
+/// อัตราค่าล่วงเวลาตาม พ.ร.บ. คุ้มครองแรงงาน
+enum OvertimeKind {
+  workday_ot // OT วันทำงานปกติ — 1.5 เท่าของค่าจ้างรายชั่วโมง
+  holiday_work // ทำงานในวันหยุด — 1.0 เท่า (ลูกจ้างรายเดือนได้ค่าจ้างวันหยุดอยู่แล้ว)
+  holiday_ot // OT ในวันหยุด — 3.0 เท่า
+  driving // OT ช่วงปฏิบัติงานขับรถ — เรทพิเศษต่อชั่วโมงของพนักงาน (otFlatRate) ไม่คูณตัวคูณ
+  custom // กำหนดตัวคูณเอง
+}
+
+enum PayrollStatus {
+  open // รอบเปิด — ยังรับ OT และแก้ไขได้
+  locked // ปิดรอบแล้ว — คำนวณเสร็จ รอจ่าย
+  paid // จ่ายเงินแล้ว
+  cancelled
+}
+
+/// ใบขอซื้อ (Purchase Requisition)
+enum PurchaseStatus {
+  draft // ร่าง — ผู้ขอยังแก้ได้
+  pending // ส่งขออนุมัติแล้ว
+  approved // อนุมัติแล้ว
+  rejected // ไม่อนุมัติ
+  cancelled // ยกเลิก
+  ordered // สั่งซื้อแล้ว
+  received // รับของครบแล้ว
+}
+
+enum PurchasePriority {
+  normal
+  urgent
+  critical
+}
+
+enum VideoStatus {
+  processing
+  ready
+  archived
+}
+
+enum SocialPlatform {
+  tiktok
+  facebook
+  instagram
+  youtube
+  lemon8
+  other
+}
+
+enum NotifyStatus {
+  success
+  failed
+  skipped
+}
+
+enum BookingStatus {
+  tentative
+  confirmed
+  cancelled
+  completed
+}
+
+/// เอกสารขาย — ใบเดียวกันครอบคลุมทั้งเสนอราคา แจ้งหนี้ และใบเสร็จ/ใบกำกับภาษี
+/// เพราะร้านค้าไทยมักออก "ใบเสร็จรับเงิน/ใบกำกับภาษี" เป็นใบเดียวกัน
+enum SalesDocType {
+  quotation // ใบเสนอราคา
+  invoice // ใบแจ้งหนี้
+  receipt // ใบเสร็จรับเงิน (ไม่มี VAT)
+  tax_invoice // ใบกำกับภาษี
+  receipt_tax_invoice // ใบเสร็จรับเงิน/ใบกำกับภาษี (ใบเดียวกัน)
+  credit_note // ใบลดหนี้
+}
+
+enum SalesDocStatus {
+  draft // ร่าง
+  sent // ส่งให้ลูกค้าแล้ว
+  accepted // ลูกค้ายืนยัน/เซ็นรับแล้ว
+  rejected // ลูกค้าปฏิเสธ
+  expired // เลยวันยืนราคา
+  converted // แปลงเป็นใบเสร็จ/ใบกำกับภาษีแล้ว
+  paid // ชำระครบแล้ว
+  partial // ชำระบางส่วน
+  cancelled // ยกเลิก
+}
+
+/// วิธีคิด VAT ของเอกสารใบนั้น
+enum VatMode {
+  none // ไม่มี VAT (บริษัทไม่ได้จดทะเบียนภาษีมูลค่าเพิ่ม)
+  exclusive // ราคายังไม่รวม VAT — บวกเพิ่มท้ายบิล
+  inclusive // ราคารวม VAT แล้ว — ถอด VAT ออกมาแสดง
+}
+
+// -----------------------------------------------------------------------------
+// 1. Core — บริษัท / ผู้ใช้ / พนักงาน
+// -----------------------------------------------------------------------------
+
+model Company {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(20) // เช่น "RUSTY", "RR3000"
+  name      String   @db.VarChar(255)
+  nameEn    String?  @db.VarChar(255)
+  taxId     String?  @db.VarChar(20)
+  address   String?  @db.Text
+  phone     String?  @db.VarChar(50)
+  email     String?  @db.VarChar(255)
+  logoKey   String?  @db.VarChar(500)
+  colorHex  String   @default("#1e3a8a") @db.VarChar(9)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  // ---- หัวเอกสาร (letterhead) — เติมอัตโนมัติเวลาออกใบเสนอราคา/ใบกำกับภาษี ----
+  legalName        String? @db.VarChar(255) // ชื่อนิติบุคคลเต็มสำหรับหัวเอกสาร
+  branchName       String? @db.VarChar(100) // "สำนักงานใหญ่" หรือ "สาขาที่ 00001"
+  branchCode       String? @db.VarChar(20) // 00000 = สำนักงานใหญ่
+  addressLine      String? @db.Text
+  subDistrict      String? @db.VarChar(100)
+  district         String? @db.VarChar(100)
+  province         String? @db.VarChar(100)
+  postalCode       String? @db.VarChar(10)
+  website          String? @db.VarChar(255)
+  signatureKey     String? @db.VarChar(500) // ลายเซ็นผู้มีอำนาจ (R2)
+  stampKey         String? @db.VarChar(500) // ตราประทับบริษัท (R2)
+  authorizedSigner String? @db.VarChar(150) // ชื่อผู้มีอำนาจลงนาม
+  signerPosition   String? @db.VarChar(100)
+
+  // ---- ภาษี — ตั้งได้ว่าบริษัทนี้มี VAT หรือไม่ ----
+  vatRegistered    Boolean  @default(false) // จดทะเบียนภาษีมูลค่าเพิ่มหรือไม่
+  vatRate          Decimal  @default(7) @db.Decimal(5, 2)
+  priceIncludesVat Boolean  @default(false) // ราคาที่กรอกรวม VAT แล้วหรือยัง
+  withholdingRate  Decimal? @db.Decimal(5, 2) // หัก ณ ที่จ่ายเริ่มต้น เช่น 3.00
+
+  // ---- เงินทดรองจ่าย ----
+  /// พนักงานต้องเคลียร์บิลภายในกี่วันหลังได้รับเงิน — ใช้ตั้งกำหนดและส่งการเตือน
+  advanceClearingDays Int @default(7)
+
+  // ---- ลงเวลาเข้างาน ----
+  /// เวลาเข้างานตามระเบียบ (HH:mm) ใช้ตัดสินว่าสายหรือไม่
+  workStartTime    String  @default("09:00") @db.VarChar(5)
+  /// ผ่อนผันกี่นาทีก่อนนับว่าสาย
+  lateGraceMinutes Int     @default(15)
+  /// ปิดการนับสายได้ — บางที่ใช้เวลาเข้างานยืดหยุ่น การติดป้าย "สาย" ให้ทุกคน
+  /// ที่มาหลังเวลาที่ตั้งไว้จึงไม่ตรงกับความจริงและสร้างข้อพิพาทโดยไม่จำเป็น
+  /// ปิดแล้วยังบันทึกเวลาเข้างานตามปกติ แค่ไม่ตัดสินว่าใครสาย
+  lateCheckEnabled Boolean @default(true)
+  /// เวลาเลิกงานตามระเบียบ (HH:mm) ใช้คิดว่ากลับก่อนเวลาไหม และเป็นฐานของชั่วโมงงานเต็มวัน
+  workEndTime      String  @default("18:00") @db.VarChar(5)
+  /// เวลาพักที่หักออกจากชั่วโมงทำงานของวัน (นาที)
+  breakMinutes     Int     @default(60)
+
+  // ---- ขอบเขตที่ทำงาน (geofence) ----
+  /// พิกัดสำนักงาน + รัศมีที่ยอมรับ — เว้น radius เป็น null = ไม่ตรวจ ใครกดที่ไหนก็ได้
+  /// ระบบเก็บพิกัดตอนเช็คอินอยู่แล้ว การตั้งค่านี้แค่เปลี่ยนจาก "เก็บไว้ดู" เป็น "ตรวจจริง"
+  officeLat       Decimal? @db.Decimal(10, 7)
+  officeLng       Decimal? @db.Decimal(10, 7)
+  geofenceRadiusM Int?
+  /// true = อยู่นอกขอบเขตแล้วกดไม่ได้เลย · false = กดได้แต่ติดธงไว้ให้ฝ่ายบุคคลเห็น
+  geofenceStrict  Boolean  @default(false)
+
+  // ---- เลขที่เอกสาร ----
+  quotationPrefix        String  @default("QT") @db.VarChar(10)
+  invoicePrefix          String  @default("INV") @db.VarChar(10)
+  receiptPrefix          String  @default("RE") @db.VarChar(10)
+  taxInvoicePrefix       String  @default("TIV") @db.VarChar(10)
+  /// true = ใช้ปี พ.ศ. ในเลขที่เอกสาร (QT-2569-0001), false = ค.ศ.
+  numberUsesBuddhistYear Boolean @default(true)
+
+  // ---- ข้อความมาตรฐานท้ายเอกสาร ----
+  quotationTerms  String? @db.Text // เงื่อนไขการเสนอราคา
+  paymentNote     String? @db.Text // วิธีชำระเงิน / เลขบัญชี
+  bankName        String? @db.VarChar(100)
+  bankAccountName String? @db.VarChar(150)
+  bankAccountNo   String? @db.VarChar(50)
+
+  // ---- เงินเดือนและค่าล่วงเวลา ----
+  /// วันตัดรอบเงินเดือน — ทำ OT หลังวันนี้จะถูกยกไปรอบถัดไป
+  payrollCutoffDay        Int     @default(25)
+  payDayOfMonth           Int     @default(30) // วันจ่ายเงินเดือน
+  /// วันหยุดประจำสัปดาห์ — เลข 0=อาทิตย์ ถึง 6=เสาร์ · [] = ทำงานทุกวัน
+  /// ใช้ตอนนับวันลา: วันที่ตรงกับวันหยุดประจำสัปดาห์จะไม่ถูกนับเป็นวันลา
+  /// ค่าเริ่มต้นเสาร์–อาทิตย์ตามออฟฟิศทั่วไป แต่ธุรกิจที่เปิดทุกวัน (รถตู้ · จัดเลี้ยง)
+  /// ต้องตั้งเป็น [] ไม่งั้นพนักงานยื่นลาวันเสาร์–อาทิตย์ไม่ได้เลย
+  weeklyDaysOff           Int[]   @default([0, 6])
+  workHoursPerDay         Decimal @default(8) @db.Decimal(4, 2)
+  workDaysPerMonth        Decimal @default(30) @db.Decimal(4, 1) // ตัวหารหาค่าจ้างรายวัน
+  otMultiplierWorkday     Decimal @default(1.5) @db.Decimal(4, 2)
+  otMultiplierHolidayWork Decimal @default(1) @db.Decimal(4, 2)
+  otMultiplierHolidayOt   Decimal @default(3) @db.Decimal(4, 2)
+  /// ประกันสังคม: 5% ของฐาน 1,650–15,000 บาท => สูงสุด 750 บาท/เดือน
+  socialSecurityEnabled   Boolean @default(true)
+  socialSecurityRate      Decimal @default(5) @db.Decimal(5, 2)
+  socialSecurityMin       Decimal @default(1650) @db.Decimal(10, 2)
+  socialSecurityMax       Decimal @default(15000) @db.Decimal(10, 2)
+
+  /// เรทค่าคอมมิชชั่นมาตรฐาน (% ของยอดขายก่อน VAT) — ใช้กับเซลที่ไม่ได้กำหนดเรทเฉพาะตัว
+  commissionInternalPercent Decimal @default(3) @db.Decimal(5, 2)
+  commissionExternalPercent Decimal @default(10) @db.Decimal(5, 2)
+  /// เซลภายนอกที่ปิดราคามาเอง (commissionMode = closed) — แบบส่งงานให้บริษัทปิดใช้ commissionExternalPercent
+  commissionExternalClosedPercent Decimal @default(15) @db.Decimal(5, 2)
+  /// ค่าคอมพนักงานแบบขั้นบันไดตามจำนวนงานต่อเดือน [{ from: 4, percent: 2 }, ...]
+  /// งานที่ n ของเดือน (นับตามวันที่ลูกค้าชำระครบ) ได้ % ของขั้นที่ from ≤ n สูงสุด
+  /// null/ว่าง = ใช้ commissionInternalPercent อัตราเดียว · เซลที่ตั้งเรทเฉพาะตัวไม่ใช้ขั้นบันได
+  commissionInternalTiers Json?
+
+  users            User[]
+  departments      Department[]
+  employees        Employee[]
+  attendances      Attendance[]
+  calendarNotes    CalendarNote[]
+  salesPayments    SalesPayment[]
+  salesWhtCertificates SalesWhtCertificate[]
+  salesAgents      SalesAgent[]
+  salesCommissions SalesCommission[]
+  filmProducts     FilmProduct[]
+  filmSettings     FilmSettings?
+  filmBrands       FilmBrand[]
+  filmPackages     FilmPackage[]
+  filmEstimates    FilmEstimate[]
+  filmJobs         FilmJob[]
+  contractTemplates ContractTemplate[]
+  jobContracts     JobContract[]
+  salesAgentInvites SalesAgentInvite[]
+  whtCertificates   WhtCertificate[]
+  contentProfiles   ContentProfile[]
+  holidays         CompanyHoliday[]
+  leaveTypes       LeaveType[]
+  leaveBalances    LeaveBalance[]
+  leaveRequests    LeaveRequest[]
+  documents        Document[]
+  driveFolders     DriveFolder[]
+  videos           Video[]
+  lineGroups       LineGroup[]
+  telegramChats    TelegramChat[]
+  vanContracts     VanContract[]
+  telegramRoutes   TelegramRoute[]
+  notifySettings   NotificationSetting[]
+  notifyLogs       NotificationLog[]
+  expenses         ExpenseClaim[]
+  cashAdvances     CashAdvance[]
+  venues           Venue[]
+  venueBookings    VenueBooking[]
+  projects         MarketingProject[]
+  items            InventoryItem[]
+  stockMoves       StockMovement[]
+  externalSystems  ExternalSystem[]
+  calendarEvents   CalendarEvent[]
+  invitations      Invitation[]
+  auditLogs        AuditLog[]
+  bankStatements   BankStatement[]
+  aiInsights       AiInsight[]
+  salesDocuments   SalesDocument[]
+  salesDocJobLinks SalesDocumentJobLink[]
+  salesFollowUps   SalesFollowUp[]
+  approvalPolicies ApprovalPolicy[]
+  approvalSteps    ApprovalStep[]
+  docCounters      DocumentCounter[]
+  overtimeRequests OvertimeRequest[]
+  payrollPeriods   PayrollPeriod[]
+  purchaseRequests PurchaseRequest[]
+  businessLines    BusinessLine[]
+  businessJobs     BusinessJob[]
+
+  // โดเมนรถตู้ thenext vip (ข้อ 12)
+  vanCars        VanCar[]
+  vanDrivers     VanDriver[]
+  vanCustomers   VanCustomer[]
+  vanCategories  VanCategory[]
+  vanBookings    VanBooking[]
+  vanTrips       VanTrip[]
+  vanMaintenance VanMaintenance[]
+
+  // โดเมนหม้อโปรด catering (ข้อ 13)
+  ctrCustomers          CtrCustomer[]
+  ctrSuppliers          CtrSupplier[]
+  ctrMaterialCategories CtrMaterialCategory[]
+  ctrMaterials          CtrMaterial[]
+  ctrInventoryLots      CtrInventoryLot[]
+  ctrStockMovements     CtrStockMovement[]
+  ctrWasteLogs          CtrWasteLog[]
+  ctrMenuCategories     CtrMenuCategory[]
+  ctrMenus              CtrMenu[]
+  ctrRecipes            CtrRecipe[]
+  ctrOrderStatuses      CtrOrderStatus[]
+  ctrStatusTransitions  CtrOrderStatusTransition[]
+  ctrQuotations         CtrQuotation[]
+  ctrOrders             CtrOrder[]
+  ctrProductionBatches  CtrProductionBatch[]
+  ctrPayments           CtrPayment[]
+  ctrDrivers            CtrDriver[]
+  ctrVehicles           CtrVehicle[]
+  ctrDeliveries         CtrDelivery[]
+  ctrFeedback           CtrCustomerFeedback[]
+  ctrRecurringTemplates CtrRecurringOrderTemplate[]
+  ctrSettings           CtrSetting[]
+
+  @@map("companies")
+}
+
+model Department {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  name        String   @db.VarChar(120) // เช่น "ฝ่ายตัดต่อ", "การเงิน", "HR"
+  code        String?  @db.VarChar(30)
+  /// true = แผนกฝ่ายตัดต่อ (ปลดล็อกสิทธิ์อัปโหลดวิดีโอให้ role employee)
+  isVideoTeam Boolean  @default(false)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employees        Employee[]
+  purchaseRequests PurchaseRequest[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+  @@map("departments")
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @db.Uuid
+  email        String     @unique @db.VarChar(255)
+  /// ชื่อผู้ใช้สำหรับล็อกอินแทนอีเมล (เช่น "admin") — ไม่บังคับ
+  username     String?    @unique @db.VarChar(50)
+  passwordHash String?    @db.VarChar(255) // null จนกว่าจะรับคำเชิญ
+  fullName     String     @db.VarChar(150)
+  role         Role       @default(employee)
+  status       UserStatus @default(invited)
+  avatarKey    String?    @db.VarChar(500)
+
+  // ---- แจ้งเตือนส่วนตัวทาง Telegram ----
+  /// token ของบอทที่ผู้ใช้สร้างเอง — เข้ารหัส AES-256-GCM ก่อนบันทึก (lib/crypto.js)
+  /// เป็นของแต่ละคน ไม่ใช่บอทกลางของบริษัท เพราะเป็นการเตือนเรื่องส่วนตัว
+  telegramBotToken String?   @db.VarChar(500)
+  /// รหัสห้องแชทระหว่างผู้ใช้กับบอทของตัวเอง — ได้จากการทักบอทแล้วกดตรวจหา
+  telegramChatId   String?   @db.VarChar(64)
+  telegramLinkedAt DateTime? @db.Timestamptz(3)
+  phone            String?   @db.VarChar(50)
+  /// 2FA (TOTP) — เอกสารข้อ 9
+  twoFactorSecret  String?   @db.VarChar(120)
+  twoFactorEnabled Boolean   @default(false)
+  /// วันที่บัญชีหมดสิทธิ์เข้าระบบ — ใช้กับบัญชีผู้ตรวจบัญชีที่เข้ามาเป็นรอบ
+  /// null = ไม่มีวันหมดอายุ (บัญชีพนักงานปกติ)
+  accessExpiresAt  DateTime? @db.Timestamptz(3)
+  /// บันทึกว่าบัญชีนี้เปิดให้ใคร/สำนักงานไหน — บัญชีผู้ตรวจบัญชีไม่ผูกกับพนักงาน
+  /// จึงไม่มีที่เก็บข้อมูลนี้ที่อื่น
+  accountNote      String?   @db.VarChar(255)
+  lastLoginAt      DateTime? @db.Timestamptz(3)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt        DateTime? @db.Timestamptz(3)
+
+  company               Company                  @relation(fields: [companyId], references: [id])
+  employee              Employee?
+  refreshTokens         RefreshToken[]
+  invitesSent           Invitation[]             @relation("InvitedBy")
+  auditLogs             AuditLog[]
+  aiInsights            AiInsight[]
+  expenseReceipts       ExpenseReceipt[]         @relation("ExpenseReceiptUploadedBy")
+  advanceReceipts       CashAdvanceItemReceipt[] @relation("AdvanceReceiptUploadedBy")
+  payrollSlips          PayrollPaymentSlip[]     @relation("PayrollSlipUploadedBy")
+  payrollPaid           PayrollPeriod[]          @relation("PayrollPaidBy")
+  holidaysCreated       CompanyHoliday[]         @relation("HolidayCreatedBy")
+  balancesAdjusted      LeaveBalance[]           @relation("BalanceAdjustedBy")
+  leaveCreated          LeaveRequest[]           @relation("LeaveCreatedBy")
+  leaveApproved         LeaveRequest[]           @relation("LeaveApprovedBy")
+  expenseApproved       ExpenseClaim[]           @relation("ExpenseApprovedBy")
+  performanceScored     VideoPerformance[]       @relation("PerformanceScoredBy")
+  documentsUploaded     Document[]               @relation("DocumentUploadedBy")
+  salesDocsCreated      SalesDocument[]          @relation("SalesDocCreatedBy")
+  salesDocsApproved     SalesDocument[]          @relation("SalesDocApprovedBy")
+  salesFollowUps        SalesFollowUp[]          @relation("FollowUpCreatedBy")
+  approvalSteps         ApprovalStep[]           @relation("ApprovalStepBy")
+  overtimeCreated       OvertimeRequest[]        @relation("OvertimeCreatedBy")
+  overtimeApproved      OvertimeRequest[]        @relation("OvertimeApprovedBy")
+  overtimeRevised       OvertimeRequest[]        @relation("OvertimeRevisedBy")
+  purchaseApproved      PurchaseRequest[]        @relation("PurchaseApprovedBy")
+  advancesApproved      CashAdvance[]            @relation("AdvanceApprovedBy")
+  advancesPaid          CashAdvance[]            @relation("AdvancePaidBy")
+  advancesCleared       CashAdvance[]            @relation("AdvanceClearedBy")
+  permissions           UserPermission[]         @relation("PermissionHolder")
+  permissionsGranted    UserPermission[]         @relation("PermissionGrantedBy")
+  driveFiles            Document[]               @relation("DriveOwner")
+  driveFolders          DriveFolder[]            @relation("DriveFolderOwner")
+  sharesReceived        DocumentShare[]          @relation("ShareRecipient")
+  sharesCreated         DocumentShare[]          @relation("ShareCreator")
+  linksCreated          DocumentLink[]           @relation("LinkCreator")
+  driveFavourites       DriveFavourite[]         @relation("FavouriteOwner")
+  calendarNotes         CalendarNote[]
+  vanContractsWitnessed VanContract[]
+
+  @@index([companyId])
+  @@index([role])
+  @@map("users")
+}
+
+/// สิทธิ์รายบุคคลที่เขียนทับตารางสิทธิ์ตาม role (lib/rbac.js)
+///
+/// ตารางตาม role ครอบคลุมกรณีปกติได้เกือบหมด แต่ของจริงมักมีข้อยกเว้น เช่น
+/// พนักงานบัญชีคนหนึ่งต้องดูเงินเดือนได้ทั้งที่ role เป็น employee
+/// หรือแอดมินคนหนึ่งไม่ควรเห็นเอกสารขาย — ถ้าไม่มีที่ให้บันทึกข้อยกเว้นเหล่านี้
+/// คนจะแก้ด้วยการเลื่อน role ขึ้นทั้งดุ้น ซึ่งให้สิทธิ์เกินความจำเป็นไปมาก
+///
+/// effect = 'grant' เพิ่มสิทธิ์ที่ role ไม่มี · 'deny' ตัดสิทธิ์ที่ role มี
+/// deny ชนะ grant เสมอ และชนะตาราง role ด้วย — การตัดสิทธิ์ต้องเด็ดขาด
+model UserPermission {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  /// คีย์สิทธิ์ตรงกับ PERMISSIONS ใน lib/rbac.js เช่น "payroll.view"
+  permission  String   @db.VarChar(60)
+  effect      String   @db.VarChar(10) // grant | deny
+  /// ขอบเขตเมื่อ effect = grant : all | own | self (ไม่ใช้เมื่อ deny)
+  scope       String?  @db.VarChar(10)
+  /// เหตุผลที่ให้/ตัดสิทธิ์ — บังคับกรอก เพื่อให้คนที่มาตรวจทีหลังเข้าใจ
+  reason      String?  @db.Text
+  grantedById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  user      User  @relation("PermissionHolder", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("PermissionGrantedBy", fields: [grantedById], references: [id])
+
+  @@unique([userId, permission])
+  @@index([userId])
+  @@map("user_permissions")
+}
+
+model Employee {
+  id               String    @id @default(uuid()) @db.Uuid
+  companyId        String    @db.Uuid
+  userId           String?   @unique @db.Uuid // พนักงานอาจยังไม่มีบัญชีเข้าระบบ
+  departmentId     String?   @db.Uuid
+  employeeCode     String    @db.VarChar(30)
+  firstName        String    @db.VarChar(100)
+  lastName         String    @db.VarChar(100)
+  nickname         String?   @db.VarChar(50)
+  nationalId       String?   @db.VarChar(255) // เข้ารหัสก่อนบันทึก (lib/crypto.js)
+  position         String?   @db.VarChar(120)
+  employmentType   String    @default("fulltime") @db.VarChar(20) // fulltime | parttime | contract | probation
+  hireDate         DateTime? @db.Date
+  probationEndDate DateTime? @db.Date
+  resignDate       DateTime? @db.Date
+  baseSalary       Decimal?  @db.Decimal(12, 2)
+  /// เบี้ยเลี้ยงต่อวัน — ตั้งรายคน เพราะคนละตำแหน่งและคนละหน้างานได้ไม่เท่ากัน
+  /// (คนขับที่ออกต่างจังหวัดกับคนที่อยู่ออฟฟิศ) ค่านี้ถูก snapshot ลงใบเบิกตอนยื่น
+  /// ใบเก่าจึงไม่เปลี่ยนตามเมื่อปรับอัตราภายหลัง
+  allowanceRate    Decimal?  @db.Decimal(12, 2)
+
+  /// จ่าย OT เป็นเรทพิเศษต่อชั่วโมง แทนการคิดจากเงินเดือน
+  ///
+  /// ของจริงมีคนที่ตกลงค่า OT กันเป็นตัวเลขตายตัว (พาร์ทไทม์ · คนที่เงินเดือนไม่ได้
+  /// สะท้อนค่าแรงจริง · งานที่ตกลงเหมาชั่วโมง) การบังคับคิดจากเงินเดือนทำให้ต้อง
+  /// ไปปลอมตัวเลขเงินเดือนเพื่อให้ค่า OT ออกมาถูก ซึ่งทำให้สลิปและประกันสังคมเพี้ยนตาม
+  otFlatEnabled Boolean  @default(false)
+  /// บาทต่อชั่วโมง — ใช้ตรง ๆ ไม่คูณตัวคูณวันหยุด (OT 3 ชม. × 100 = 300)
+  otFlatRate    Decimal? @db.Decimal(10, 2)
+
+  /// ไม่อยู่ในระบบประกันสังคม — ไม่หักเงินสมทบจากสลิปของคนนี้
+  ///
+  /// มีจริงหลายกรณี: กรรมการ/เจ้าของที่ไม่ได้เป็นลูกจ้าง · คนที่อายุเกินเกณฑ์ ·
+  /// ผู้รับเหมาช่วงที่ส่งเงินสมทบเอง · แรงงานต่างด้าวที่ใช้กองทุนอื่น
+  /// เดิมตั้งได้แค่ระดับบริษัท ทำให้ต้องปิดทั้งบริษัทหรือไปลบยอดทิ้งทีละสลิปทุกเดือน
+  /// ซึ่งหายไปทันทีที่กดคำนวณรอบใหม่
+  socialSecurityExempt Boolean  @default(false)
+  /// ไม่ต้องลงเวลาเข้า–ออกงาน — เช่น ผู้บริหาร · พนักงานขาย/งานนอกสถานที่ · ทำงานจากบ้าน
+  /// ไม่นับเป็นคนที่ "ยังไม่เช็คอิน" และหน้าแรกไม่ขึ้นแผงเช็คอินให้ ยังลงเวลาเองได้ถ้าต้องการ
+  attendanceExempt     Boolean  @default(false)
+  bankName             String?  @db.VarChar(80)
+  bankAccount          String?  @db.VarChar(255) // เข้ารหัส
+  phone                String?  @db.VarChar(50)
+  emergencyContact     String?  @db.VarChar(255) // เดิม — คงไว้เพื่อความเข้ากันได้
+  /// storage key ของรูปพนักงาน — เก็บ key ไม่ใช่ URL เพราะลิงก์ของ R2 หมดอายุ
+  photoKey             String?  @db.VarChar(500)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(3)
+
+  // ---- ข้อมูลส่วนตัว (แสดงเฉพาะเจ้าตัวและฝ่ายบุคคลขึ้นไป) ----
+  titleTh       String?   @db.VarChar(20) // นาย / นาง / นางสาว
+  firstNameEn   String?   @db.VarChar(100)
+  lastNameEn    String?   @db.VarChar(100)
+  birthDate     DateTime? @db.Date
+  gender        String?   @db.VarChar(10) // male | female | other
+  nationality   String?   @db.VarChar(50)
+  religion      String?   @db.VarChar(50)
+  maritalStatus String?   @db.VarChar(20) // single | married | divorced | widowed
+  bloodType     String?   @db.VarChar(5)
+  personalEmail String?   @db.VarChar(255)
+  lineId        String?   @db.VarChar(80)
+
+  // ที่อยู่ตามทะเบียนบ้าน / ที่อยู่ปัจจุบัน
+  addressLine    String? @db.Text
+  subDistrict    String? @db.VarChar(100)
+  district       String? @db.VarChar(100)
+  province       String? @db.VarChar(100)
+  postalCode     String? @db.VarChar(10)
+  currentAddress String? @db.Text // เว้นว่าง = ใช้ที่อยู่เดียวกับทะเบียนบ้าน
+
+  // ผู้ติดต่อกรณีฉุกเฉิน
+  emergencyName     String? @db.VarChar(150)
+  emergencyRelation String? @db.VarChar(50)
+  emergencyPhone    String? @db.VarChar(50)
+
+  // ข้อมูลราชการ — เข้ารหัส AES-256-GCM ก่อนบันทึก (lib/crypto.js)
+  socialSecurityNo String? @db.VarChar(255)
+  taxpayerId       String? @db.VarChar(255)
+
+  educationLevel     String? @db.VarChar(50) // ม.6 / ปวส. / ปริญญาตรี ...
+  educationMajor     String? @db.VarChar(150)
+  educationInstitute String? @db.VarChar(200)
+  note               String? @db.Text
+
+  company          Company           @relation(fields: [companyId], references: [id])
+  user             User?             @relation(fields: [userId], references: [id])
+  department       Department?       @relation(fields: [departmentId], references: [id])
+  leaveBalances    LeaveBalance[]
+  leaveRequests    LeaveRequest[]
+  videos           Video[]
+  expenses         ExpenseClaim[]
+  cashAdvances     CashAdvance[]     @relation("AdvanceRequester")
+  documents        Document[]        @relation("EmployeeDocuments")
+  overtimes        OvertimeRequest[]
+  payslips         Payslip[]
+  attendances      Attendance[]
+  salesAgent       SalesAgent?
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt        DateTime?         @db.Timestamptz(3)
+  purchaseRequests PurchaseRequest[] @relation("PurchaseRequester")
+
+  @@unique([companyId, employeeCode])
+  @@index([companyId])
+  @@index([departmentId])
+  @@map("employees")
+}
+
+/// การลงเวลาเข้างานหนึ่งวันของพนักงานหนึ่งคน
+///
+/// หนึ่งแถวต่อหนึ่งวันทำงาน (unique employeeId + workDate) — กดซ้ำไม่สร้างแถวใหม่
+/// เวลาเข้างานจึงเป็นครั้งแรกของวันเสมอ ไม่ใช่ครั้งล่าสุด
+///
+/// ตำแหน่งที่ตั้งเป็นข้อบังคับตอนกด: ถ้าเบราว์เซอร์ไม่ให้พิกัด ระบบไม่บันทึกเวลาให้
+/// พิกัดจึงไม่มีทางเป็น null ในแถวที่สร้างจากหน้าเว็บ (คอลัมน์ยอมให้ว่างได้เผื่อ
+/// รายการที่ฝ่ายบุคคลกรอกย้อนหลังให้คนที่ลืมกด)
+///
+/// คอลัมน์ checkOut* เตรียมไว้สำหรับการลงเวลาออกงานในอนาคต — ยังไม่เปิดใช้
+/// (ดู ATTENDANCE_CHECKOUT_ENABLED ใน lib/attendance.js) เก็บโครงไว้ตั้งแต่ต้น
+/// จะได้ไม่ต้อง migrate ตารางที่มีข้อมูลจริงแล้วตอนเปิดใช้
+model Attendance {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @db.Uuid
+  employeeId String   @db.Uuid
+  /// วันทำงานตามเวลาไทย — คิดฝั่งเซิร์ฟเวอร์ ไม่เชื่อวันที่จากเครื่องผู้ใช้
+  workDate   DateTime @db.Date
+
+  checkInAt        DateTime @db.Timestamptz(3)
+  checkInLat       Decimal? @db.Decimal(10, 7)
+  checkInLng       Decimal? @db.Decimal(10, 7)
+  /// ความคลาดเคลื่อนของพิกัดเป็นเมตรตามที่เบราว์เซอร์รายงาน
+  checkInAccuracy  Decimal? @db.Decimal(10, 2)
+  checkInNote      String?  @db.VarChar(255)
+  /// อุปกรณ์ที่กดเช็คอิน เช่น "iPhone · Safari" — อ่านง่ายพอสำหรับตรวจสอบด้วยตา
+  checkInDevice    String?  @db.VarChar(120)
+  /// user-agent เต็ม เก็บไว้เผื่อต้องตรวจย้อนหลังละเอียดกว่าที่ checkInDevice บอก
+  checkInUserAgent String?  @db.Text
+  checkInIp        String?  @db.VarChar(64)
+  /// present | late — คิดจาก workStartTime + lateGraceMinutes ของบริษัท ณ เวลาที่กด
+  status           String   @default("present") @db.VarChar(20)
+  /// สายไปกี่นาที (0 เมื่อไม่สาย) — เก็บผลลัพธ์ไว้เลยเพื่อไม่ต้องคิดใหม่ทุกครั้งที่รายงาน
+  lateMinutes      Int      @default(0)
+  /// web | manual — manual คือฝ่ายบุคคลกรอกให้ย้อนหลัง
+  source           String   @default("web") @db.VarChar(20)
+
+  /// ระยะห่างจากที่ตั้งสำนักงานตอนกด (เมตร) — null เมื่อบริษัทยังไม่ได้ตั้งพิกัด
+  checkInDistanceM Int?
+  /// true = กดจากนอกรัศมีที่ตั้งไว้ (บริษัทที่ไม่ได้บังคับจะบันทึกไว้เฉย ๆ ให้ตรวจย้อนหลัง)
+  checkInOutside   Boolean @default(false)
+
+  // ---- ลงเวลาออกงาน ----
+  checkOutAt        DateTime? @db.Timestamptz(3)
+  checkOutLat       Decimal?  @db.Decimal(10, 7)
+  checkOutLng       Decimal?  @db.Decimal(10, 7)
+  checkOutAccuracy  Decimal?  @db.Decimal(10, 2)
+  checkOutNote      String?   @db.VarChar(255)
+  checkOutDevice    String?   @db.VarChar(120)
+  checkOutUserAgent String?   @db.Text
+  checkOutIp        String?   @db.VarChar(64)
+  checkOutDistanceM Int?
+  checkOutOutside   Boolean   @default(false)
+  /// นาทีที่ทำงานจริง = ออก − เข้า − เวลาพัก (เก็บผลไว้เพื่อไม่ต้องคิดใหม่ทุกครั้งที่รายงาน)
+  workedMinutes     Int?
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt         DateTime? @db.Timestamptz(3)
+  /// กลับก่อนเวลาเลิกงานกี่นาที (0 = ไม่ได้กลับก่อน)
+  earlyLeaveMinutes Int       @default(0)
+
+  recordedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, workDate])
+  @@index([companyId, workDate])
+  @@map("attendances")
+}
+
+/// เอกสารข้อ 3.1 — ระบบเป็น Private, สมัครเองไม่ได้ ต้องมี Invitation
+model Invitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  email       String    @db.VarChar(255)
+  fullName    String?   @db.VarChar(150)
+  role        Role      @default(employee)
+  tokenHash   String    @unique @db.VarChar(64) // sha256 ของ token ที่ส่งให้ผู้รับ
+  expiresAt   DateTime  @db.Timestamptz(3) // แนะนำ 72 ชั่วโมง
+  acceptedAt  DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  invitedById String    @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invitedBy User    @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@index([companyId])
+  @@index([email])
+  @@map("invitations")
+}
+
+/// Refresh token rotation + reuse detection (เอกสารข้อ 9)
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(64)
+  familyId  String    @db.Uuid // ทั้งสาย rotation ใช้ familyId เดียวกัน
+  expiresAt DateTime  @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3) // ถูกใช้ซ้ำ = ถูกขโมย -> เพิกถอนทั้ง family
+  userAgent String?   @db.VarChar(255)
+  ip        String?   @db.VarChar(64)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+// -----------------------------------------------------------------------------
+// 2. ปฏิทิน + วันลา (เอกสารข้อ 4 / 8.1)
+// -----------------------------------------------------------------------------
+
+model CompanyHoliday {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  title       String   @db.VarChar(255)
+  holidayDate DateTime @db.Date
+  /// true = วันหยุดที่ซ้ำทุกปี (เทียบเฉพาะเดือน-วัน)
+  isRecurring Boolean  @default(false)
+  /// null = มีผลทุกปี
+  year        Int?
+  isPublic    Boolean  @default(true) // true = วันหยุดราชการ, false = วันหยุดเฉพาะบริษัท
+  note        String?  @db.Text
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation("HolidayCreatedBy", fields: [createdById], references: [id])
+
+  @@index([companyId, holidayDate])
+  @@map("company_holidays")
+}
+
+/// เอกสารข้อ 4.2 — เก็บเป็นตาราง (ไม่ใช่ ENUM) เพื่อเพิ่มประเภทได้โดยไม่ต้อง migrate
+model LeaveType {
+  id                  String   @id @default(uuid()) @db.Uuid
+  companyId           String   @db.Uuid
+  code                String   @db.VarChar(30) // sick | personal | annual | maternity | paternity | other
+  nameTh              String   @db.VarChar(100)
+  nameEn              String?  @db.VarChar(100)
+  colorHex            String   @default("#64748b") @db.VarChar(9) // สีบนปฏิทิน
+  defaultQuota        Decimal  @default(0) @db.Decimal(5, 1) // โควต้าเริ่มต้นต่อปี (วัน)
+  /// true = หักจาก LeaveBalance, false = ลาแบบไม่จำกัดโควต้า
+  deductsBalance      Boolean  @default(true)
+  isPaid              Boolean  @default(true)
+  requiresAttachment  Boolean  @default(false) // ลาป่วย 3 วันขึ้นไปต้องมีใบรับรองแพทย์
+  attachmentAfterDays Int? // แนบเอกสารเมื่อลาเกินกี่วัน
+  sortOrder           Int      @default(0)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  balances LeaveBalance[]
+  requests LeaveRequest[]
+
+  @@unique([companyId, code])
+  @@index([companyId])
+  @@map("leave_types")
+}
+
+/// เอกสารข้อ 4.3 — วันคงเหลือ แยกตามประเภท/ปี
+model LeaveBalance {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  employeeId   String    @db.Uuid
+  leaveTypeId  String    @db.Uuid
+  year         Int
+  totalQuota   Decimal   @db.Decimal(5, 1)
+  used         Decimal   @default(0) @db.Decimal(5, 1)
+  /// ช่วงที่โควต้าก้อนนี้ใช้ได้ — ว่างไว้ = ทั้งปีปฏิทินตาม `year`
+  ///
+  /// ลาพักร้อนของหลายบริษัทไม่ได้นับตามปีปฏิทิน แต่นับจากวันเริ่มงานของพนักงาน
+  /// คนละคนจึงมีรอบไม่ตรงกัน (เข้างาน มี.ค. รอบก็ มี.ค.–ก.พ.) เก็บเป็นวันที่จริง
+  /// จะได้ไม่ต้องให้ทุกคนใช้รอบเดียวกันทั้งบริษัท
+  periodStart  DateTime? @db.Date
+  periodEnd    DateTime? @db.Date
+  /// remaining เก็บเป็นคอลัมน์จริงตามเอกสาร — คำนวณใหม่ทุกครั้งที่อนุมัติ/ยกเลิกในทรานแซกชันเดียวกัน
+  remaining    Decimal   @db.Decimal(5, 1)
+  adjustedById String?   @db.Uuid
+  note         String?   @db.Text
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType  LeaveType @relation(fields: [leaveTypeId], references: [id])
+  adjustedBy User?     @relation("BalanceAdjustedBy", fields: [adjustedById], references: [id])
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@index([companyId, year])
+  @@map("leave_balances")
+}
+
+model LeaveRequest {
+  id            String      @id @default(uuid()) @db.Uuid
+  companyId     String      @db.Uuid
+  employeeId    String      @db.Uuid
+  leaveTypeId   String      @db.Uuid
+  startDate     DateTime    @db.Date
+  endDate       DateTime    @db.Date
+  /// ครึ่งวันได้ (0.5) — ไม่นับวันหยุดบริษัทและเสาร์-อาทิตย์ (lib/leave.js)
+  totalDays     Decimal     @db.Decimal(4, 1)
+  isHalfDay     Boolean     @default(false)
+  halfDayPeriod String?     @db.VarChar(10) // morning | afternoon
+  reason        String?     @db.Text
+  status        LeaveStatus @default(pending)
+  /// true = แอดมิน/บริหารกรอกย้อนหลังให้ (เอกสารข้อ 4.3)
+  isManualEntry Boolean     @default(false)
+  createdById   String      @db.Uuid // คนที่กดบันทึก อาจไม่ใช่เจ้าของวันลา
+  approvedById  String?     @db.Uuid
+  approvedAt    DateTime?   @db.Timestamptz(3)
+  rejectReason  String?     @db.Text
+  cancelledAt   DateTime?   @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @db.Timestamptz(3)
+
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee    Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType   LeaveType  @relation(fields: [leaveTypeId], references: [id])
+  createdBy   User       @relation("LeaveCreatedBy", fields: [createdById], references: [id])
+  approvedBy  User?      @relation("LeaveApprovedBy", fields: [approvedById], references: [id])
+  attachments Document[]
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt   DateTime?  @db.Timestamptz(3)
+
+  @@index([companyId, status])
+  @@index([employeeId, startDate])
+  @@index([startDate, endDate])
+  @@map("leave_requests")
+}
+
+/// เหตุการณ์อื่นบนปฏิทินหน้าแรก (ประชุม, งานสำคัญ, deadline โครงการ)
+model CalendarEvent {
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt    DateTime? @db.Timestamptz(3)
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  title        String    @db.VarChar(255)
+  description  String?   @db.Text
+  startAt      DateTime  @db.Timestamptz(3)
+  endAt        DateTime  @db.Timestamptz(3)
+  isAllDay     Boolean   @default(false)
+  category     String    @default("general") @db.VarChar(30) // general | meeting | deadline | venue | production
+  colorHex     String?   @db.VarChar(9)
+  departmentId String?   @db.Uuid // จำกัดการมองเห็นเฉพาะแผนก
+  createdById  String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, startAt])
+  @@map("calendar_events")
+}
+
+/// โน้ตส่วนตัวบนปฏิทิน — เห็นเฉพาะเจ้าของ ไม่มีใครอื่นเห็นแม้แต่เจ้าของระบบ
+///
+/// ต่างจาก CalendarEvent ตรงที่งานในปฏิทินบริษัทเป็นเรื่องของทีม ส่วนโน้ตนี้เป็น
+/// ของคนเดียว ("นัดหมอ 10 โมง", "ส่งงานลูกค้า") จึงไม่มี departmentId และไม่มีทาง
+/// โผล่ในปฏิทินของคนอื่น — ทุก query กรองด้วย userId เสมอ
+///
+/// การเตือนใช้บอท Telegram ของเจ้าของโน้ตเอง (User.telegramBotToken) ไม่ใช่บอทกลาง
+/// ข้อความเตือนจึงไม่เคยผ่านกลุ่มของบริษัท
+model CalendarNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  userId    String   @db.Uuid
+  noteDate  DateTime @db.Date
+  /// เวลาเริ่ม (HH:mm) — เว้นว่างแปลว่าเป็นโน้ตทั้งวัน
+  startTime String?  @db.VarChar(5)
+  title     String   @db.VarChar(200)
+  detail    String?  @db.Text
+  colorHex  String   @default("#0d9488") @db.VarChar(9)
+
+  /// ติ๊กแจ้งเตือนไป Telegram ส่วนตัวหรือไม่
+  remindTelegram Boolean   @default(false)
+  /// เตือนล่วงหน้ากี่นาทีก่อนเวลาเริ่ม (โน้ตทั้งวันนับจาก 09:00 ของวันนั้น)
+  remindMinutes  Int       @default(30)
+  /// เวลาที่ควรส่งจริง — คิดตอนบันทึกเพื่อให้ตัวส่งค้นด้วยดัชนีเดียว
+  remindAt       DateTime? @db.Timestamptz(3)
+  /// ส่งไปแล้วเมื่อไหร่ — กันส่งซ้ำเมื่อ cron ยิงหลายรอบ
+  remindedAt     DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, noteDate])
+  @@index([remindAt])
+  @@map("calendar_notes")
+}
+
+// -----------------------------------------------------------------------------
+// 3. ระบบเอกสาร (เอกสารข้อ 7) — R2 / S3 presigned upload
+// -----------------------------------------------------------------------------
+
+model Document {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @db.Uuid
+  title          String    @db.VarChar(255)
+  category       String    @default("general") @db.VarChar(50) // contract | id_card | medical | receipt | video | general
+  storageKey     String    @db.VarChar(500) // path ใน R2/S3
+  mimeType       String?   @db.VarChar(120)
+  fileSize       BigInt?
+  version        Int       @default(1)
+  /// เอกสารรุ่นก่อนหน้า (versioning)
+  previousId     String?   @db.Uuid
+  /// ผูกกับ record ใดก็ได้ — leave_request, employee, expense_claim, video
+  ownerType      String?   @db.VarChar(50)
+  ownerId        String?   @db.Uuid
+  leaveRequestId String?   @db.Uuid
+  /// ผูกกับพนักงานโดยตรงสำหรับ "เอกสารส่วนตัว" (สำเนาบัตร ทะเบียนบ้าน วุฒิ สัญญาจ้าง)
+  employeeId     String?   @db.Uuid
+  /// ---- ไดรฟ์ส่วนตัว (หน้า /documents) ----
+  /// โฟลเดอร์ที่ไฟล์อยู่ · null = อยู่ระดับบนสุดของไดรฟ์เจ้าของ
+  folderId       String?   @db.Uuid
+  /// เจ้าของไฟล์ในไดรฟ์ — คนละเรื่องกับ uploadedById ซึ่งบอกว่า "ใครกดอัปโหลด"
+  /// (ผู้ดูแลอัปโหลดไฟล์เข้าไดรฟ์คนอื่นได้ เจ้าของจึงไม่ใช่ผู้อัปโหลดเสมอไป)
+  ownerUserId    String?   @db.Uuid
+  /// private = เห็นคนเดียว · shared = แชร์ให้ผู้ใช้ที่ระบุ · company = ทั้งบริษัทเห็น
+  visibility     String    @default("private") @db.VarChar(20)
+  expiresAt      DateTime? @db.Date // แจ้งเตือนเอกสารใกล้หมดอายุ
+  isPrivate      Boolean   @default(true)
+  metadata       Json?
+  uploadedById   String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt      DateTime? @db.Timestamptz(3) // soft delete
+
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  uploadedBy   User?            @relation("DocumentUploadedBy", fields: [uploadedById], references: [id])
+  leaveRequest LeaveRequest?    @relation(fields: [leaveRequestId], references: [id])
+  employee     Employee?        @relation("EmployeeDocuments", fields: [employeeId], references: [id])
+  owner        User?            @relation("DriveOwner", fields: [ownerUserId], references: [id])
+  folder       DriveFolder?     @relation(fields: [folderId], references: [id])
+  shares       DocumentShare[]
+  links        DocumentLink[]
+  favourites   DriveFavourite[]
+
+  @@index([companyId, category])
+  @@index([ownerType, ownerId])
+  @@index([employeeId])
+  @@index([expiresAt])
+  @@index([ownerUserId, folderId]) // เปิดโฟลเดอร์ในไดรฟ์ของตัวเอง
+  @@map("documents")
+}
+
+// -----------------------------------------------------------------------------
+// 3b. ไดรฟ์ส่วนตัว — โฟลเดอร์ การแชร์ และลิงก์สาธารณะ
+//
+// แนวคิด: ไฟล์ทุกไฟล์เป็นของคนใดคนหนึ่ง (documents.ownerUserId) และ**ส่วนตัวโดย
+// ค่าเริ่มต้น** ต้องมีการแชร์ที่ระบุตัวคนหรือลิงก์เท่านั้นจึงจะมีคนอื่นเห็น
+// เจ้าของระบบเปิดดูไดรฟ์ของทุกคนได้ผ่านสิทธิ์ document.manage
+//
+// แยกสามตารางเพราะเป็นการอนุญาตคนละชนิดกัน และมีอายุ/เงื่อนไขไม่เหมือนกัน:
+//   DocumentShare  ให้คนในระบบที่ระบุตัวได้ — ต้องล็อกอินจึงเปิดได้
+//   DocumentLink   ให้คนนอกที่ถือลิงก์ — ไม่ต้องล็อกอิน จึงต้องมีวันหมดอายุและรหัสผ่านได้
+//   DriveFavourite ปักดาวส่วนตัวของแต่ละคน ไม่ใช่การให้สิทธิ์
+// -----------------------------------------------------------------------------
+
+model DriveFolder {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  ownerUserId String    @db.Uuid
+  parentId    String?   @db.Uuid
+  name        String    @db.VarChar(255)
+  colorHex    String?   @db.VarChar(9)
+  /// โฟลเดอร์แชร์ได้เหมือนไฟล์ — ไฟล์ข้างในสืบทอดสิทธิ์ตามโฟลเดอร์ที่อยู่
+  visibility  String    @default("private") @db.VarChar(20)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  owner      User             @relation("DriveFolderOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  parent     DriveFolder?     @relation("FolderTree", fields: [parentId], references: [id])
+  children   DriveFolder[]    @relation("FolderTree")
+  documents  Document[]
+  shares     DocumentShare[]
+  links      DocumentLink[]
+  favourites DriveFavourite[]
+
+  @@index([ownerUserId, parentId])
+  @@index([companyId])
+  @@map("drive_folders")
+}
+
+/// แชร์ให้ผู้ใช้ในระบบที่ระบุตัวได้
+model DocumentShare {
+  id           String   @id @default(uuid()) @db.Uuid
+  documentId   String?  @db.Uuid
+  folderId     String?  @db.Uuid
+  sharedWithId String   @db.Uuid
+  /// view = เปิดดู/ดาวน์โหลด · edit = แก้ชื่อ ย้าย ลบ และอัปโหลดทับได้
+  permission   String   @default("view") @db.VarChar(10)
+  sharedById   String?  @db.Uuid
+  note         String?  @db.VarChar(255)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  document   Document?    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  folder     DriveFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  sharedWith User         @relation("ShareRecipient", fields: [sharedWithId], references: [id], onDelete: Cascade)
+  sharedBy   User?        @relation("ShareCreator", fields: [sharedById], references: [id])
+
+  @@unique([documentId, sharedWithId])
+  @@unique([folderId, sharedWithId])
+  @@index([sharedWithId])
+  @@map("document_shares")
+}
+
+/// ลิงก์สาธารณะสำหรับคนนอกองค์กร
+///
+/// เก็บเฉพาะ sha256 ของ token เหมือนลิงก์เซ็นใบเสนอราคา — ฐานข้อมูลหลุดแล้ว
+/// ลิงก์ที่แจกไปยังใช้ไม่ได้ ลิงก์ตัวจริงแสดงครั้งเดียวตอนสร้าง
+model DocumentLink {
+  id            String    @id @default(uuid()) @db.Uuid
+  documentId    String?   @db.Uuid
+  folderId      String?   @db.Uuid
+  tokenHash     String    @unique @db.VarChar(64)
+  /// bcrypt ของรหัสผ่านที่ต้องกรอกก่อนเปิด (ไม่บังคับ)
+  passwordHash  String?   @db.VarChar(255)
+  expiresAt     DateTime? @db.Timestamptz(3)
+  /// จำกัดจำนวนครั้งที่เปิดได้ — null = ไม่จำกัด
+  maxDownloads  Int?
+  downloadCount Int       @default(0)
+  allowUpload   Boolean   @default(false) // เปิดให้คนนอกส่งไฟล์กลับเข้าโฟลเดอร์นี้
+  createdById   String?   @db.Uuid
+  revokedAt     DateTime? @db.Timestamptz(3)
+  lastAccessAt  DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+
+  document  Document?    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  folder    DriveFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  createdBy User?        @relation("LinkCreator", fields: [createdById], references: [id])
+
+  @@index([documentId])
+  @@index([folderId])
+  @@map("document_links")
+}
+
+/// ปักดาวไว้ใช้เอง — ของใครของมัน ไม่ใช่การให้สิทธิ์
+model DriveFavourite {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  documentId String?  @db.Uuid
+  folderId   String?  @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  user     User         @relation("FavouriteOwner", fields: [userId], references: [id], onDelete: Cascade)
+  document Document?    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  folder   DriveFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, documentId])
+  @@unique([userId, folderId])
+  @@index([userId])
+  @@map("drive_favourites")
+}
+
+// -----------------------------------------------------------------------------
+// 4. โมดูลฝ่ายตัดต่อ (เอกสารข้อ 5 / 8.2)
+// -----------------------------------------------------------------------------
+
+model Video {
+  id              String      @id @default(uuid()) @db.Uuid
+  companyId       String      @db.Uuid
+  title           String      @db.VarChar(255)
+  description     String?     @db.Text
+  editorId        String?     @db.Uuid // ผู้ตัดต่อ
+  projectId       String?     @db.Uuid // เชื่อมโครงการเอเจนซี่
+  durationSeconds Int?
+  resolution      String?     @db.VarChar(20) // 1080x1920, 3840x2160
+  fileSize        BigInt?
+  storageKey      String      @db.VarChar(500)
+  thumbnailKey    String?     @db.VarChar(500)
+  status          VideoStatus @default(processing)
+  /// Multipart upload state — uploadId ของ R2/S3 ระหว่างอัปโหลดไฟล์ใหญ่
+  uploadId        String?     @db.VarChar(255)
+  metadata        Json?
+  createdAt       DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @db.Timestamptz(3)
+  deletedAt       DateTime?   @db.Timestamptz(3)
+
+  company      Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  editor       Employee?          @relation(fields: [editorId], references: [id])
+  project      MarketingProject?  @relation(fields: [projectId], references: [id])
+  performances VideoPerformance[]
+
+  @@index([companyId, status])
+  @@index([editorId])
+  @@map("videos")
+}
+
+/// หนึ่งวิดีโอลงได้หลายแพลตฟอร์ม -> หลายแถว (เอกสารข้อ 5.2)
+model VideoPerformance {
+  id         String         @id @default(uuid()) @db.Uuid
+  videoId    String         @db.Uuid
+  platform   SocialPlatform
+  postUrl    String?        @db.VarChar(1000)
+  postedAt   DateTime?      @db.Timestamptz(3)
+  views      BigInt         @default(0)
+  likes      Int            @default(0)
+  comments   Int            @default(0)
+  shares     Int            @default(0)
+  saves      Int            @default(0)
+  /// คะแนนประเมินผลงาน 1.0 - 10.0 (ให้โดยแอดมิน/บริหาร)
+  score      Decimal?       @db.Decimal(3, 1)
+  scoredById String?        @db.Uuid
+  scoredAt   DateTime?      @db.Timestamptz(3)
+  note       String?        @db.Text
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @db.Timestamptz(3)
+
+  video    Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  scoredBy User? @relation("PerformanceScoredBy", fields: [scoredById], references: [id])
+
+  // ไม่ใส่ unique key ที่ postUrl โดยตั้งใจ — คลิปหนึ่งลงแพลตฟอร์มเดิมซ้ำได้จริง
+  // (เช่น ลบแล้วโพสต์ใหม่) การกันซ้ำจึงอยู่ใน route handler ที่ตัดสินได้ตามบริบท
+  // แทนที่จะให้ฐานข้อมูลปฏิเสธแบบตายตัว
+  @@index([videoId])
+  @@index([platform, postedAt])
+  @@map("video_performances")
+}
+
+// -----------------------------------------------------------------------------
+// 5. แจ้งเตือน LINE Group ด้วย Flex Message (เอกสารข้อ 6 / 8.3)
+// -----------------------------------------------------------------------------
+
+model LineGroup {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  name         String   @db.VarChar(100) // "กลุ่ม HR", "กลุ่มการเงิน", "กลุ่มตัดต่อ"
+  lineGroupId  String   @db.VarChar(100) // Group ID จาก LINE (Cxxxxxxxx)
+  channelToken String?  @db.Text // เข้ารหัส — ว่างได้ถ้าใช้ token ระดับระบบ
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  settings NotificationSetting[]
+  logs     NotificationLog[]
+
+  @@unique([companyId, lineGroupId])
+  @@index([companyId])
+  @@map("line_groups")
+}
+
+/// ผูก event -> LINE group + Flex template (เอกสารข้อ 6.3)
+model NotificationSetting {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  /// leave_requested | leave_approved | leave_rejected | expense_created |
+  /// video_uploaded | video_performance | venue_booked | holiday_upcoming | document_expiring
+  eventType    String   @db.VarChar(50)
+  lineGroupId  String   @db.Uuid
+  isEnabled    Boolean  @default(true)
+  /// Flex Message JSON — null = ใช้ template ในโค้ด (lib/flex.js)
+  flexTemplate Json?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lineGroup LineGroup @relation(fields: [lineGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, eventType, lineGroupId])
+  @@index([companyId])
+  @@map("notification_settings")
+}
+
+/// ห้องแชท Telegram ของบริษัท — คู่ขนานกับ LineGroup
+///
+/// แยกจาก users.telegram* ที่เป็นบอทส่วนตัวของแต่ละคน (ใช้เตือนโน้ตบนปฏิทิน) —
+/// ตัวนี้เป็นห้องของทีม เช่น "กลุ่ม HR" หรือ "กลุ่มการเงิน" ที่ทั้งทีมเห็นเหมือนกัน
+///
+/// botToken เว้นว่างได้ = ใช้บอทกลางที่ตั้งไว้ในหน้าตั้งค่า (เหมือน LineGroup.channelToken)
+model TelegramChat {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String   @db.VarChar(100) // "กลุ่ม HR", "กลุ่มการเงิน"
+  chatId    String   @db.VarChar(64) // -1001234567890 (กลุ่ม) หรือ 123456789 (ส่วนตัว)
+  botToken  String?  @db.Text // เข้ารหัส — ว่างได้ถ้าใช้บอทกลาง
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  routes  TelegramRoute[]
+  logs    NotificationLog[]
+
+  @@unique([companyId, chatId])
+  @@index([companyId])
+  @@map("telegram_chats")
+}
+
+/// ผูก event -> ห้อง Telegram — คู่ขนานกับ NotificationSetting ของฝั่ง LINE
+///
+/// เป็นตารางแยกแทนการเติมคอลัมน์ลง notification_settings เพราะแถวเดิมทุกแถวบังคับ
+/// ให้มี lineGroupId การทำให้เป็น null ได้แปลว่าต้องแก้ข้อมูลเดิมทั้งตารางเพื่อรองรับ
+/// ช่องทางที่สอง ซึ่งเสี่ยงกว่าการเพิ่มตารางใหม่ที่ไม่แตะของเดิมเลย
+model TelegramRoute {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @db.Uuid
+  eventType      String   @db.VarChar(50)
+  telegramChatId String   @db.Uuid
+  isEnabled      Boolean  @default(true)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  chat    TelegramChat @relation(fields: [telegramChatId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, eventType, telegramChatId])
+  @@index([companyId])
+  @@map("telegram_routes")
+}
+
+model NotificationLog {
+  id             String       @id @default(uuid()) @db.Uuid
+  companyId      String       @db.Uuid
+  eventType      String       @db.VarChar(50)
+  referenceType  String?      @db.VarChar(50)
+  /// id ของสิ่งที่แจ้งเตือนถึง — เก็บเป็นข้อความ ไม่ใช่ uuid
+  ///
+  /// เดิมเป็น uuid ซึ่งใช้ได้เฉพาะเอกสารขาย/โครงการ พอแจ้งเตือนงานรถหรือออเดอร์
+  /// หม้อโปรดที่ id เป็นตัวเลข การเขียนล็อกจะล้มทั้งแถว (invalid syntax for uuid)
+  /// แล้วถูก catch กลืนไป — แจ้งเตือนส่งออกจริงแต่ไม่มีบันทึกว่าเคยส่ง
+  referenceId    String?      @db.VarChar(64)
+  /// line | telegram — บอกว่าแถวนี้เป็นการส่งของช่องทางไหน
+  channel        String       @default("line") @db.VarChar(10)
+  lineGroupId    String?      @db.Uuid
+  telegramChatId String?      @db.Uuid
+  status         NotifyStatus
+  requestPayload Json?
+  response       Json?
+  errorMessage   String?      @db.Text
+  retryCount     Int          @default(0)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lineGroup    LineGroup?    @relation(fields: [lineGroupId], references: [id])
+  telegramChat TelegramChat? @relation(fields: [telegramChatId], references: [id])
+
+  @@index([companyId, createdAt])
+  @@index([eventType, status])
+  @@map("notification_logs")
+}
+
+// -----------------------------------------------------------------------------
+// 6. การเงิน — เบิกจ่าย (เอกสารข้อ 1.1 / Phase 2)
+// -----------------------------------------------------------------------------
+
+model ExpenseClaim {
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt   DateTime? @db.Timestamptz(3)
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  employeeId  String    @db.Uuid
+  claimNo     String    @db.VarChar(30)
+  category    String    @db.VarChar(50) // travel | equipment | meal | fuel | other
+  /// ศูนย์ต้นทุน: คีย์สายธุรกิจ (van · catering · venue · agency) หรือ office = ค่าใช้จ่ายทั่วไปของออฟฟิศ
+  /// null = ใบเก่าที่ยังไม่ได้ระบุ (ดู lib/cost-center.js)
+  businessLine String? @db.VarChar(20)
+  title       String    @db.VarChar(255)
+  description String?   @db.Text
+  amount      Decimal   @db.Decimal(12, 2)
+  claimDate   DateTime  @db.Date
+  /// ใบเสร็จที่แนบมา — key บน R2 (หรือ ./uploads ในโหมดพัฒนา)
+  /// ผู้อนุมัติต้องเห็นหลักฐานก่อนกดอนุมัติ จึงเก็บคู่กับใบเบิกโดยตรง
+  receiptKey  String?   @db.VarChar(500)
+  receiptName String?   @db.VarChar(255)
+
+  /// ประเภทหลักฐานการจ่าย — ชุดเดียวกับเงินทดรองจ่าย (ดู EVIDENCE_TYPES ใน lib/expense.js)
+  evidenceType String @default("cash_receipt") @db.VarChar(20)
+
+  // ---- จ่ายบุคคลธรรมดา (ค่าจ้าง/พาร์ทไทม์) ----
+  payeeIsIndividual Boolean @default(false)
+  payeeCitizenId    String? @db.VarChar(13)
+  payeeIdCardKey    String? @db.VarChar(500)
+
+  // ---- หักภาษี ณ ที่จ่าย ----
+  /// amount = ยอดค่าใช้จ่าย (gross) · เงินที่จ่ายจริง = amount − whtAmount
+  whtRate           Decimal? @db.Decimal(5, 2)
+  whtAmount         Decimal? @db.Decimal(12, 2)
+  /// บริษัทออกภาษีให้ไหม — เหตุผลเดียวกับ CashAdvanceItem.whtBorneByCompany
+  whtBorneByCompany Boolean  @default(false)
+  /// รายการย่อยที่จ่ายไป เมื่อร้านไม่ออกบิล — [{ name, amount }]
+  /// ทำหน้าที่แทนรูปบิลของหลักฐานชนิด cash_itemized ยอดของบิลทั้งใบคิดจากผลรวมนี้
+  cashItems         Json?
+
+  /// เงินทดรองต้นทาง เมื่อใบนี้ถูกระบบสร้างให้อัตโนมัติเพื่อจ่ายคืนส่วนที่พนักงานออกเกิน
+  ///
+  /// ใบพวกนี้ **ไม่ใช่ค่าใช้จ่ายก้อนใหม่** — ตัวค่าใช้จ่ายถูกบันทึกไว้ที่บิลของเงินทดรอง
+  /// ไปแล้ว ใบนี้เป็นแค่เอกสารตั้งเบิกให้การเงินโอนเงินคืนพนักงาน รายงานยอดค่าใช้จ่าย
+  /// จึงต้องกันออก ไม่งั้นส่วนที่เกินจะถูกนับสองรอบ
+  sourceAdvanceId String?      @unique @db.Uuid
+  sourceAdvance   CashAdvance? @relation("AdvanceReimbursement", fields: [sourceAdvanceId], references: [id], onDelete: SetNull)
+
+  status       ExpenseStatus @default(pending)
+  approvedById String?       @db.Uuid
+  approvedAt   DateTime?     @db.Timestamptz(3)
+  paidAt       DateTime?     @db.Timestamptz(3)
+  /// วิธีจ่ายและอ้างอิงตอนจ่ายจริง — โอน / เงินสด / หักเงินเดือน
+  paidMethod   String?       @db.VarChar(20)
+  paidRef      String?       @db.VarChar(120)
+  rejectReason String?       @db.Text
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee   Employee         @relation(fields: [employeeId], references: [id])
+  approvedBy User?            @relation("ExpenseApprovedBy", fields: [approvedById], references: [id])
+  receipts   ExpenseReceipt[]
+
+  @@unique([companyId, claimNo])
+  @@index([companyId, status])
+  @@index([employeeId])
+  @@map("expense_claims")
+  @@index([companyId, businessLine])
+}
+
+/// ใบเสร็จแนบของใบเบิกจ่าย — หนึ่งใบเบิกมีได้หลายไฟล์
+///
+/// เดิมเก็บเป็น receiptKey/receiptName ช่องเดียวบนแถวใบเบิก ซึ่งพอกับบิลใบเดียว
+/// แต่บิลจริงมักมีหลายหน้า (ใบกำกับภาษีหน้าหนึ่ง สลิปโอนอีกหน้า ใบเสร็จย่อยอีกสองใบ)
+/// คนเบิกจึงต้องเลือกว่าจะแนบอันไหน แล้วอีกอันหายไปจากระบบ
+///
+/// คอลัมน์เดิมบนใบเบิกยังอยู่และยังเป็น "ไฟล์แรก" เพื่อไม่ให้หน้าจอและรายงานที่
+/// อ่านช่องนั้นพัง — ตัวจริงที่ครบคือรายการในตารางนี้
+model ExpenseReceipt {
+  id           String   @id @default(uuid()) @db.Uuid
+  claimId      String   @db.Uuid
+  fileKey      String   @db.VarChar(500)
+  fileName     String?  @db.VarChar(255)
+  mimeType     String?  @db.VarChar(100)
+  sizeBytes    Int?
+  sortOrder    Int      @default(0)
+  uploadedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  claim      ExpenseClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  uploadedBy User?        @relation("ExpenseReceiptUploadedBy", fields: [uploadedById], references: [id])
+
+  @@index([claimId, sortOrder])
+  @@map("expense_receipts")
+}
+
+// -----------------------------------------------------------------------------
+// 6a. เงินทดรองจ่ายและการเคลียร์บิล (Cash Advance & Clearing)
+//
+// ต่างจากใบเบิกจ่าย (expense_claims) ตรงลำดับของเงิน:
+//   ใบเบิกจ่าย    — พนักงานออกเงินไปก่อน แล้วเบิกคืน (จ่ายทีเดียวจบ)
+//   เงินทดรองจ่าย — บริษัทโอนเงินให้ก่อน พนักงานเอาไปใช้ แล้วกลับมาเคลียร์บิล
+//
+// จงใจไม่ผูกกับใบขอซื้อ (PR) เพื่อไม่ให้เรื่องเดียวต้องเปิดสองใบ
+//
+// เงินหนึ่งก้อนอาจแตกเป็นหลายบิล (ซื้อหลายร้าน) จึงแยก cash_advance_items ออกมา
+// ยอดใช้จ่ายจริงคือผลรวมของบิลทั้งหมด ไม่ใช่ตัวเลขที่พิมพ์เอง — กันการกรอกไม่ตรงบิล
+//
+// ส่วนต่าง (differenceAmount) = ยอดที่เบิก − ยอดใช้จ่ายจริง
+//   เป็นบวก  พนักงานต้องโอนคืนบริษัท
+//   เป็นลบ   บริษัทต้องจ่ายชดเชยให้พนักงาน
+//   เป็นศูนย์ ปิดรายการได้ทันที
+// -----------------------------------------------------------------------------
+
+/// สถานะตาม state machine ในข้อกำหนด — ชื่อสถานะสะกดตรงกับเอกสารเพื่อให้เทียบกันได้
+enum CashAdvanceStatus {
+  draft // กำลังร่างคำขอ
+  pending_advance_approval // รอหัวหน้างานอนุมัติการเบิก
+  pending_payment // รอฝ่ายการเงินโอนเงินทดรอง
+  advance_paid // ได้รับเงินแล้ว กำลังใช้จ่าย — รอเคลียร์บิล
+  pending_clearing_approval // ส่งบิลแล้ว รอตรวจสอบ
+  pending_excess_approval // ใช้เกินวงเงิน — รออนุมัติส่วนเกินก่อนจ่ายคืนพนักงาน
+  pending_reconcile // ใช้ไม่หมด — รอพนักงานโอนเงินคืนบริษัท
+  pending_refund_verify // พนักงานแนบสลิปโอนคืนแล้ว — รอการเงินตรวจรับ
+  pending_reimbursement // อนุมัติส่วนเกินแล้ว — รอการเงินโอนเงินคืนพนักงาน
+  completed // เคลียร์ครบ ปิดรายการ
+  rejected // ถูกปฏิเสธ
+  cancelled // ผู้ขอถอนเรื่องเอง
+}
+
+model CashAdvance {
+  id              String            @id @default(uuid()) @db.Uuid
+  companyId       String            @db.Uuid
+  requestNo       String            @db.VarChar(30) // CA-2569-0001
+  /// ศูนย์ต้นทุน: คีย์สายธุรกิจ (van · catering · venue · agency) หรือ office = ค่าใช้จ่ายทั่วไปของออฟฟิศ
+  /// null = ใบเก่าที่ยังไม่ได้ระบุ (ดู lib/cost-center.js)
+  businessLine String? @db.VarChar(20)
+  requesterId     String            @db.Uuid
+  purpose         String            @db.Text // วัตถุประสงค์การใช้เงิน
+  requestedAmount Decimal           @db.Decimal(12, 2)
+  expectedUseDate DateTime          @db.Date
+  status          CashAdvanceStatus @default(draft)
+  submittedAt     DateTime?         @db.Timestamptz(3)
+
+  // ---- ขั้นอนุมัติการเบิก (หัวหน้างาน) ----
+  approvedById String?   @db.Uuid
+  approvedAt   DateTime? @db.Timestamptz(3)
+
+  // ---- ขั้นโอนเงินทดรอง (ฝ่ายการเงิน) ----
+  paidById      String?   @db.Uuid
+  paidAt        DateTime? @db.Timestamptz(3)
+  paidMethod    String?   @db.VarChar(20) // transfer | cash
+  paidRef       String?   @db.VarChar(120)
+  paidSlipKey   String?   @db.VarChar(500) // หลักฐานการโอนเงินทดรอง
+  /// กำหนดเคลียร์บิล = วันที่โอน + advanceClearingDays ของบริษัท
+  clearingDueAt DateTime? @db.Timestamptz(3)
+  /// เตือนครั้งล่าสุดเมื่อไหร่ — กันส่งซ้ำหลายรอบในวันเดียว
+  remindedAt    DateTime? @db.Timestamptz(3)
+
+  // ---- ขั้นเคลียร์บิล ----
+  clearingSubmittedAt DateTime? @db.Timestamptz(3)
+  /// ผลรวมของบิลทั้งหมด คำนวณใหม่ทุกครั้งที่บิลเปลี่ยน ไม่ให้กรอกเอง
+  spentAmount         Decimal   @default(0) @db.Decimal(12, 2)
+
+  /// เหตุผลที่ใช้เกินวงเงิน — บังคับกรอกตอนส่งเคลียร์บิลเมื่อยอดใช้จริงเกินที่เบิกไป
+  /// ผู้อนุมัติต้องรู้ว่าทำไมเกินก่อนตัดสินใจจ่ายคืน ไม่ใช่เห็นแค่ตัวเลขติดลบ
+  overspendReason      String?   @db.Text
+  clearingApprovedById String?   @db.Uuid
+  clearingApprovedAt   DateTime? @db.Timestamptz(3)
+
+  // ---- ขั้นกระทบยอดส่วนต่าง ----
+  /// ยอดที่เบิก − ยอดใช้จ่ายจริง (บวก = พนักงานคืนบริษัท, ลบ = บริษัทจ่ายเพิ่ม)
+  differenceAmount  Decimal   @default(0) @db.Decimal(12, 2)
+  settlementSlipKey String?   @db.VarChar(500)
+  settlementRef     String?   @db.VarChar(120)
+  settledAt         DateTime? @db.Timestamptz(3)
+  completedAt       DateTime? @db.Timestamptz(3)
+
+  rejectReason String?  @db.Text
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company            Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  requester          Employee           @relation("AdvanceRequester", fields: [requesterId], references: [id])
+  approvedBy         User?              @relation("AdvanceApprovedBy", fields: [approvedById], references: [id])
+  paidBy             User?              @relation("AdvancePaidBy", fields: [paidById], references: [id])
+  clearingApprovedBy User?              @relation("AdvanceClearedBy", fields: [clearingApprovedById], references: [id])
+  items              CashAdvanceItem[]
+  events             CashAdvanceEvent[]
+  /// ใบเบิกชดเชยที่ระบบออกให้เมื่อพนักงานออกเงินเกินวงเงิน
+  reimbursementClaim ExpenseClaim?      @relation("AdvanceReimbursement")
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt          DateTime?          @db.Timestamptz(3)
+
+  @@unique([companyId, requestNo])
+  @@index([companyId, status])
+  @@index([requesterId])
+  @@index([status, clearingDueAt]) // ใช้ค้นรายการที่เลยกำหนดเคลียร์
+  @@map("cash_advances")
+  @@index([companyId, businessLine])
+}
+
+/// หนึ่งบิลที่นำมาเคลียร์ — ทยอยเพิ่มได้หลายใบต่อหนึ่งรายการเบิก (partial clearing)
+model CashAdvanceItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  advanceId    String   @db.Uuid
+  category     String   @db.VarChar(50) // ใช้ชุดเดียวกับ EXPENSE_CATEGORY
+  title        String   @db.VarChar(255)
+  amount       Decimal  @db.Decimal(12, 2)
+  spentDate    DateTime @db.Date
+  vendorName   String?  @db.VarChar(255)
+  taxInvoiceNo String?  @db.VarChar(50)
+
+  /// ประเภทหลักฐานการจ่าย — tax_invoice | cash_receipt | bank_slip | certificate
+  /// ตัดสินว่าต้องแนบไฟล์ไหม และต้องกรอกอะไรเพิ่ม (ดู EVIDENCE_TYPES ใน lib/advance.js)
+  evidenceType String @default("cash_receipt") @db.VarChar(20)
+
+  /// ไฟล์แรกของชุดใบเสร็จ (ดู receipts) — เก็บซ้ำไว้เพราะรายงาน ไฟล์ที่ส่งออก และ
+  /// หน้าสรุปยังอ่านช่องนี้อยู่ ถ้าให้ไปนับจากตารางลูกทุกที่จะต้อง join เพิ่มโดยไม่จำเป็น
+  ///
+  /// ค่าใช้จ่ายที่ไม่มีบิลบังคับแนบไม่ได้ — ใบรับรองแทนใบเสร็จใช้รูปหน้างานหรือ
+  /// ฟอร์มที่เซ็นแล้วก็ได้ และบางกรณีมีแต่ข้อความอธิบาย
+  receiptKey  String? @db.VarChar(500)
+  receiptName String? @db.VarChar(255)
+
+  // ---- จ่ายบุคคลธรรมดา (ค่าจ้าง/พาร์ทไทม์) ----
+  /// จ่ายให้บุคคลธรรมดาไหม — บัญชีต้องใช้ทำ ภ.ง.ด. ไม่ใช่ค่าใช้จ่ายทั่วไป
+  payeeIsIndividual Boolean @default(false)
+  /// เลขประจำตัวประชาชน 13 หลักของผู้รับเงิน
+  payeeCitizenId    String? @db.VarChar(13)
+  /// สำเนาบัตรประชาชนที่แนบเป็นหลักฐานประกอบการจ่าย
+  payeeIdCardKey    String? @db.VarChar(500)
+
+  // ---- หักภาษี ณ ที่จ่าย ----
+  /// อัตราที่หัก (%) — null = ไม่ได้หัก
+  whtRate           Decimal? @db.Decimal(5, 2)
+  /// ยอดที่หักจริง แยกจาก amount เพื่อให้ "เงินที่จ่ายออกไปจริง" ต่างจาก "ค่าใช้จ่าย"
+  /// amount = ยอดค่าใช้จ่าย (gross) · netPaid = gross − wht = เงินสดที่ออกจากมือจริง
+  whtAmount         Decimal? @db.Decimal(12, 2)
+  /// บริษัทออกภาษีให้ไหม — true = ผู้รับได้เต็มตามที่ตกลง ค่าใช้จ่ายของบริษัทสูงกว่า
+  /// (amount ที่กรอกคือยอดที่ผู้รับได้ ระบบคำนวณยอดก่อนหักให้ ดู splitWithholding)
+  whtBorneByCompany Boolean  @default(false)
+  /// รายการย่อยที่จ่ายไป เมื่อร้านไม่ออกบิล — [{ name, amount }]
+  /// ทำหน้าที่แทนรูปบิลของหลักฐานชนิด cash_itemized ยอดของบิลทั้งใบคิดจากผลรวมนี้
+  cashItems         Json?
+
+  // ---- ผลการตรวจบิลรายใบ ----
+  /// pending = ยังไม่ตรวจ · approved = ตรวจผ่าน · rejected = ตีกลับให้แก้
+  ///
+  /// แยกจากสถานะของคำขอทั้งก้อน — คำขอหนึ่งมีบิลสามสิบใบ การตีกลับทั้งก้อนเพราะ
+  /// บิลใบเดียวมีปัญหาทำให้ผู้เบิกต้องไล่หาเองว่าใบไหน และบิลที่ตรวจผ่านแล้วก็ถูก
+  /// ตรวจซ้ำทุกรอบ
+  reviewStatus   String    @default("pending") @db.VarChar(20)
+  /// เหตุผลที่ไม่ผ่าน — บังคับกรอก ผู้เบิกต้องรู้ว่าต้องแก้อะไร
+  reviewNote     String?   @db.Text
+  reviewedById   String?   @db.Uuid
+  reviewedByName String?   @db.VarChar(150)
+  reviewedAt     DateTime? @db.Timestamptz(3)
+
+  /// ยอดที่ AI อ่านได้จากรูปบิล เก็บไว้เทียบกับที่คนกรอก
+  ocrAmount Decimal? @db.Decimal(12, 2)
+  note      String?  @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  advance  CashAdvance              @relation(fields: [advanceId], references: [id], onDelete: Cascade)
+  edits    CashAdvanceItemEdit[]
+  receipts CashAdvanceItemReceipt[]
+
+  @@index([advanceId])
+  @@map("cash_advance_items")
+}
+
+/// ประวัติทุกการเปลี่ยนสถานะ — ใครทำอะไรเมื่อไหร่ ด้วยเหตุผลอะไร
+/**
+ * ประวัติการแก้ไขบิลที่นำมาเคลียร์
+ * บิลคือหลักฐานที่ยอดหักล้างเงินทดรองอ้างอิง — การแก้ยอดหรือวันที่หลังบันทึกไปแล้ว
+ * ต้องตรวจย้อนได้ว่าใครแก้ จากอะไรเป็นอะไร ไม่งั้นยอดที่เปลี่ยนไปจะไม่มีใครอธิบายได้
+ * เก็บ before/after ทั้งก้อนเป็น JSON แทนที่จะทำคอลัมน์ต่อฟิลด์ เพราะช่องที่แก้ได้
+ * มีหลายช่องและจะเพิ่มอีก — ตารางที่ต้องเพิ่มคอลัมน์ทุกครั้งที่ฟอร์มเปลี่ยนจะตามไม่ทัน
+ */
+model CashAdvanceItemEdit {
+  id        String   @id @default(uuid()) @db.Uuid
+  itemId    String   @db.Uuid
+  /// เฉพาะช่องที่เปลี่ยน — { field: { from, to } }
+  changes   Json
+  actorId   String?  @db.Uuid
+  actorName String?  @db.VarChar(150)
+  reason    String?  @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  item CashAdvanceItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId, createdAt])
+  @@map("cash_advance_item_edits")
+}
+
+/// ไฟล์ใบเสร็จของบิลหนึ่งใบ — บิลจริงมักมีหลายหน้าหรือถ่ายหลายรูป (ใบกำกับภาษี
+/// หน้าหนึ่ง สลิปโอนอีกหน้า รูปหน้างานอีกรูป) เดิมมีช่องเดียวคนกรอกจึงต้องเลือก
+/// ว่าจะแนบอันไหน แล้วหลักฐานที่เหลือหายไปจากระบบ
+///
+/// โครงเดียวกับ ExpenseReceipt ของใบเบิกจ่าย เพราะเป็นงานเดียวกันคนละเอกสาร
+model CashAdvanceItemReceipt {
+  id           String   @id @default(uuid()) @db.Uuid
+  itemId       String   @db.Uuid
+  fileKey      String   @db.VarChar(500)
+  fileName     String?  @db.VarChar(255)
+  mimeType     String?  @db.VarChar(100)
+  sizeBytes    Int?
+  /// ลำดับที่แสดง — บิลหลายหน้าต้องเรียงตามหน้า ไม่ใช่ตามเวลาที่อัปโหลดเสร็จ
+  sortOrder    Int      @default(0)
+  uploadedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  item       CashAdvanceItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  uploadedBy User?           @relation("AdvanceReceiptUploadedBy", fields: [uploadedById], references: [id])
+
+  @@index([itemId, sortOrder])
+  @@map("cash_advance_item_receipts")
+}
+
+model CashAdvanceEvent {
+  id         String             @id @default(uuid()) @db.Uuid
+  advanceId  String             @db.Uuid
+  action     String             @db.VarChar(40)
+  fromStatus CashAdvanceStatus?
+  toStatus   CashAdvanceStatus?
+  amount     Decimal?           @db.Decimal(12, 2)
+  reason     String?            @db.Text
+  actorId    String?            @db.Uuid
+  actorName  String?            @db.VarChar(150)
+  createdAt  DateTime           @default(now()) @db.Timestamptz(3)
+
+  advance CashAdvance @relation(fields: [advanceId], references: [id], onDelete: Cascade)
+
+  @@index([advanceId, createdAt])
+  @@map("cash_advance_events")
+}
+
+// -----------------------------------------------------------------------------
+// 6b. ค่าล่วงเวลา (OT) + เงินเดือน (Payroll)
+//
+// รอบเงินเดือนตัดยอดวันที่ 25 ของทุกเดือน:
+//   ทำ OT วันที่ 1–25 ส.ค.  -> เข้ารอบเดือน ส.ค.
+//   ทำ OT วันที่ 26–31 ส.ค. -> ยกไปรอบเดือน ก.ย. (preroll)
+// ตรรกะนี้อยู่ที่ lib/payroll.js เพียงที่เดียว ทั้งฟอร์มและ API ใช้ตัวเดียวกัน
+//
+// OT ต้องได้รับการยืนยันจากแอดมิน (status = approved) จึงจะถูกดึงเข้าสลิปเงินเดือน
+// เมื่อรอบถูกปิด (locked) OT ที่ถูกนับไปแล้วจะเปลี่ยนเป็น paid และแก้ไขไม่ได้อีก
+// -----------------------------------------------------------------------------
+
+model OvertimeRequest {
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt    DateTime?    @db.Timestamptz(3)
+  id           String       @id @default(uuid()) @db.Uuid
+  companyId    String       @db.Uuid
+  employeeId   String       @db.Uuid
+  workDate     DateTime     @db.Date
+  startTime    String       @db.VarChar(5) // "18:00"
+  endTime      String       @db.VarChar(5) // "21:30" — ข้ามเที่ยงคืนได้
+  /// ชั่วโมงสุทธิหลังหักเวลาพัก คิดเป็นทศนิยม เช่น 3.5
+  hours        Decimal      @db.Decimal(5, 2)
+  breakMinutes Int          @default(0)
+  kind         OvertimeKind @default(workday_ot)
+  /// ตัวคูณที่ใช้จริง — snapshot ไว้ เผื่อกฎหมาย/นโยบายเปลี่ยนภายหลัง
+  multiplier   Decimal      @db.Decimal(4, 2)
+  /// ค่าจ้างรายชั่วโมง ณ วันที่ยื่น — snapshot เช่นกัน
+  hourlyRate   Decimal      @db.Decimal(10, 2)
+  amount       Decimal      @db.Decimal(12, 2) // hours × multiplier × hourlyRate
+
+  /// รอบเงินเดือนที่ใบนี้จะถูกนำไปคิด รูปแบบ "YYYY-MM" คำนวณจากวันตัดรอบ 25
+  payrollPeriod String  @db.VarChar(7)
+  /// true = วันที่ทำงานเลยวันตัดรอบ จึงถูกยกไปรอบถัดไป
+  isPreroll     Boolean @default(false)
+  /// เบิกย้อนหลัง — รอบที่งานนี้ควรอยู่ ("YYYY-MM") แต่ปิดไปแล้ว ใบจึงเข้ารอบที่เปิดอยู่ถัดไป
+  /// (payrollPeriod) แทน ฝ่ายบุคคลเห็นป้ายนี้ตอนพิจารณา · null = ยื่นตรงรอบตามปกติ
+  lateFromPeriod String? @db.VarChar(7)
+
+  // ---- เบี้ยเลี้ยง ----
+  //
+  // เบิกมาพร้อมใบเดียวกับ OT เพราะเป็นเรื่องเดียวกันในสายตาคนทำงาน: ออกไปทำงาน
+  // นอกเวลา/นอกสถานที่หนึ่งครั้ง แล้วเบิกทั้งค่าล่วงเวลาและเบี้ยเลี้ยงของงานนั้น
+  // การแยกเป็นสองใบทำให้ต้องกรอกวันที่กับเหตุผลซ้ำ และผู้อนุมัติต้องกดสองรอบ
+  //
+  // ใบหนึ่งมี OT อย่างเดียว เบี้ยเลี้ยงอย่างเดียว หรือทั้งสองอย่างก็ได้
+  /// จำนวนวันที่เบิกเบี้ยเลี้ยง (ครึ่งวันได้)
+  allowanceDays   Decimal @default(0) @db.Decimal(5, 1)
+  /// อัตราต่อวัน ณ เวลาที่ยื่น — snapshot ไว้ ปรับอัตราทีหลังแล้วใบเก่าไม่เปลี่ยนตาม
+  allowanceRate   Decimal @default(0) @db.Decimal(12, 2)
+  /// allowanceDays × allowanceRate
+  allowanceAmount Decimal @default(0) @db.Decimal(12, 2)
+
+  reason     String  @db.Text // รายละเอียดงานที่ทำ — บังคับกรอก
+  location   String? @db.VarChar(150)
+  projectRef String? @db.VarChar(150) // งาน/โครงการที่เกี่ยวข้อง
+
+  status       OvertimeStatus @default(pending)
+  approvedById String?        @db.Uuid
+  approvedAt   DateTime?      @db.Timestamptz(3)
+  rejectReason String?        @db.Text
+
+  // ---- ผู้ตรวจแก้ใบก่อนยืนยัน ----
+  //
+  // ของจริงผู้ตรวจไม่ได้มีแค่ "ผ่าน/ไม่ผ่าน" — ส่วนใหญ่คือใบถูกเกือบหมดแต่เวลาคลาด
+  // (กดออกช้า · ลืมหักเวลาพัก · ตกลงกันไว้ 3 ชม. แต่อยู่จริง 3.5) เดิมต้องตีกลับ
+  // ให้พนักงานยื่นใหม่ ซึ่งช้าและทำให้ใบค้างข้ามรอบเงินเดือน
+  //
+  // ค่าที่พนักงานยื่นมาถูกเก็บไว้ที่นี่ตอนแก้ ไม่ทับทิ้ง — พนักงานต้องเห็นได้ว่า
+  // ใบของตัวเองถูกแก้จากเท่าไรเป็นเท่าไรและใครแก้ ไม่งั้นยอดที่ลดลงจะดูเหมือน
+  // ตัวเองกรอกผิดเอง
+  /// เวลาที่ผู้ตรวจแก้ใบนี้ (null = ยังไม่มีใครแก้)
+  revisedAt         DateTime? @db.Timestamptz(3)
+  revisedById       String?   @db.Uuid
+  /// เหตุผลที่แก้ — บังคับกรอก เพื่อให้พนักงานรู้ว่าทำไมยอดไม่เท่าที่ยื่น
+  revisedNote       String?   @db.Text
+  originalStartTime String?   @db.VarChar(5)
+  originalEndTime   String?   @db.VarChar(5)
+  originalHours     Decimal?  @db.Decimal(5, 2)
+  originalAmount    Decimal?  @db.Decimal(12, 2)
+  cancelledAt       DateTime? @db.Timestamptz(3)
+  /// สลิปที่ใบนี้ถูกนำไปคิด — ตั้งค่าตอนปิดรอบ
+  payslipId         String?   @db.Uuid
+
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  approvedBy User?    @relation("OvertimeApprovedBy", fields: [approvedById], references: [id])
+  revisedBy  User?    @relation("OvertimeRevisedBy", fields: [revisedById], references: [id])
+  createdBy  User     @relation("OvertimeCreatedBy", fields: [createdById], references: [id])
+  payslip    Payslip? @relation(fields: [payslipId], references: [id])
+
+  @@index([companyId, status])
+  @@index([employeeId, workDate])
+  @@index([payrollPeriod, status])
+  @@map("overtime_requests")
+}
+
+/// รอบเงินเดือนหนึ่งเดือนของบริษัทหนึ่ง
+model PayrollPeriod {
+  id          String        @id @default(uuid()) @db.Uuid
+  companyId   String        @db.Uuid
+  /// "2026-08" — เดือนที่จ่าย
+  period      String        @db.VarChar(7)
+  /// ช่วงที่นับ OT: 26 ของเดือนก่อน ถึง 25 ของเดือนนี้
+  periodStart DateTime      @db.Date
+  periodEnd   DateTime      @db.Date
+  cutoffDay   Int           @default(25)
+  payDate     DateTime?     @db.Date
+  status      PayrollStatus @default(open)
+
+  /// ---- เกณฑ์ประกันสังคมของ "รอบนี้" ----
+  /// คัดลอกมาจากค่าตั้งต้นของบริษัทตอนสร้างรอบ แล้วแก้ได้เฉพาะรอบที่ยังไม่ปิด
+  /// เก็บแยกรายรอบเพราะรัฐบาลปรับอัตราและเพดานเป็นช่วง ๆ (เช่น มาตรการลดหย่อน
+  /// ช่วงโควิดเหลือ 1–3%) ถ้าอ่านจากบริษัทอย่างเดียว การแก้ค่าวันนี้จะย้อนไป
+  /// เปลี่ยนตัวเลขในสลิปของรอบที่จ่ายไปแล้ว ซึ่งกระทบยอดกับบัญชีไม่ได้
+  socialSecurityEnabled Boolean @default(true)
+  socialSecurityRate    Decimal @default(5) @db.Decimal(5, 2)
+  socialSecurityMin     Decimal @default(1650) @db.Decimal(10, 2)
+  socialSecurityMax     Decimal @default(15000) @db.Decimal(10, 2)
+
+  totalGross     Decimal @default(0) @db.Decimal(15, 2)
+  totalDeduction Decimal @default(0) @db.Decimal(15, 2)
+  totalNet       Decimal @default(0) @db.Decimal(15, 2)
+  employeeCount  Int     @default(0)
+
+  lockedById String?   @db.Uuid
+  lockedAt   DateTime? @db.Timestamptz(3)
+  paidAt     DateTime? @db.Timestamptz(3)
+
+  // ---- หลักฐานการจ่ายเงินเดือน ----
+  /// ใครกดบันทึกว่าจ่ายแล้ว — เงินก้อนใหญ่ที่สุดของบริษัทต่อเดือน ต้องตอบได้ว่าใครยืนยัน
+  paidById  String? @db.Uuid
+  /// transfer | cash — วิธีที่จ่ายจริง
+  payMethod String? @db.VarChar(20)
+  /// เลขอ้างอิงการโอน / เลขที่รายการธนาคาร
+  payRef    String? @db.VarChar(120)
+  /// บันทึกเพิ่มเติมตอนจ่าย เช่น จ่ายสองงวด หรือมีคนรับเงินสดแยก
+  paidNote  String? @db.Text
+
+  /// ลบแบบกู้คืนได้ — รอบเงินเดือนที่สร้างผิดต้องเอาออกจากรายการได้
+  /// แต่ตัวเลขที่ส่งบัญชีไปแล้วห้ามหายจริง (ดู lib/record-delete.js)
+  deletedAt DateTime? @db.Timestamptz(3)
+
+  note      String?  @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company      Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// ใครกดบันทึกว่าจ่ายแล้ว — ผูกไว้เพื่อให้หน้าจอแสดงชื่อได้โดยไม่ต้องถามซ้ำ
+  paidBy       User?                @relation("PayrollPaidBy", fields: [paidById], references: [id])
+  payslips     Payslip[]
+  paymentSlips PayrollPaymentSlip[]
+
+  @@unique([companyId, period])
+  @@index([companyId, status])
+  @@map("payroll_periods")
+}
+
+/// สลิปเงินเดือนของพนักงานหนึ่งคนในหนึ่งรอบ
+/// หลักฐานการโอนเงินเดือนของรอบหนึ่ง
+///
+/// แนบได้หลายไฟล์ เพราะเงินเดือนก้อนเดียวมักโอนหลายรอบจริง ๆ — คนละธนาคาร
+/// จ่ายบางคนเป็นเงินสด หรือทยอยโอนเป็นงวด ถ้ามีช่องเดียวคนทำจะต้องเลือกว่า
+/// จะเก็บสลิปไหน แล้วที่เหลือหายไปจากระบบ
+///
+/// โครงเดียวกับ ExpenseReceipt และ CashAdvanceItemReceipt เพราะเป็นงานเดียวกัน
+model PayrollPaymentSlip {
+  id           String   @id @default(uuid()) @db.Uuid
+  periodId     String   @db.Uuid
+  fileKey      String   @db.VarChar(500)
+  fileName     String?  @db.VarChar(255)
+  mimeType     String?  @db.VarChar(100)
+  sizeBytes    Int?
+  sortOrder    Int      @default(0)
+  uploadedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  period     PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  uploadedBy User?         @relation("PayrollSlipUploadedBy", fields: [uploadedById], references: [id])
+
+  @@index([periodId, sortOrder])
+  @@map("payroll_payment_slips")
+}
+
+model Payslip {
+  id         String @id @default(uuid()) @db.Uuid
+  companyId  String @db.Uuid
+  periodId   String @db.Uuid
+  employeeId String @db.Uuid
+
+  baseSalary     Decimal @default(0) @db.Decimal(12, 2)
+  /// รวมค่า OT ที่อนุมัติแล้วในรอบนี้ — sync มาจาก overtime_requests
+  overtimeHours  Decimal @default(0) @db.Decimal(7, 2)
+  overtimeAmount Decimal @default(0) @db.Decimal(12, 2)
+  /// true = ฝ่ายบุคคลแก้ค่า OT เองในสลิป การคำนวณรอบใหม่จะไม่เขียนทับยอดนี้
+  /// (เช่น ตกลงจ่ายเหมา หรือแก้ยอดที่คำนวณจากใบ OT ผิด)
+  overtimeManual Boolean @default(false)
+  allowanceTotal Decimal @default(0) @db.Decimal(12, 2)
+  /// เงินได้รวมก่อนหัก
+  grossPay       Decimal @default(0) @db.Decimal(12, 2)
+
+  /// ประกันสังคม 5% ของฐาน 1,650–15,000 บาท (สูงสุด 750 บาท/เดือน)
+  socialSecurity Decimal @default(0) @db.Decimal(10, 2)
+  /// ภาษีหัก ณ ที่จ่าย — กรอกเอง ระบบไม่คำนวณ ภ.ง.ด.1 ให้อัตโนมัติ
+  withholdingTax Decimal @default(0) @db.Decimal(12, 2)
+  otherDeduction Decimal @default(0) @db.Decimal(12, 2)
+  deductionTotal Decimal @default(0) @db.Decimal(12, 2)
+
+  netPay Decimal @default(0) @db.Decimal(12, 2)
+
+  // ---- สรุปการลงเวลาของรอบนี้ (sync มาจาก attendances ตอนคำนวณรอบ) ----
+  /// ตัวเลขพวกนี้ไม่ได้หักเงินเอง — ใช้ให้ฝ่ายบุคคลเห็นภาพก่อนตัดสินใจใส่รายการหัก
+  /// การหักเงินอัตโนมัติจากเวลาเข้างานเป็นเรื่องนโยบายของแต่ละบริษัท ไม่ควรให้ระบบตัดสินแทน
+  attendanceDays  Int @default(0)
+  lateCount       Int @default(0)
+  lateMinutes     Int @default(0)
+  earlyLeaveCount Int @default(0)
+  workedMinutes   Int @default(0)
+
+  note      String?  @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  period    PayrollPeriod     @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee  Employee          @relation(fields: [employeeId], references: [id])
+  lines     PayslipLine[]
+  overtimes OvertimeRequest[]
+  commissions SalesCommission[]
+
+  @@unique([periodId, employeeId])
+  @@index([companyId])
+  @@map("payslips")
+}
+
+/// รายการเงินเพิ่ม/เงินหักที่กรอกเองในสลิป (เบี้ยเลี้ยง ค่าเดินทาง หักขาดงาน ฯลฯ)
+model PayslipLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  payslipId String  @db.Uuid
+  /// earning = เงินเพิ่ม, deduction = เงินหัก
+  kind      String  @db.VarChar(10)
+  label     String  @db.VarChar(150)
+  amount    Decimal @db.Decimal(12, 2)
+  sortOrder Int     @default(0)
+  /// null = ฝ่ายบุคคลกรอกเอง · 'commission' = ระบบเติมให้ตอนคำนวณรอบ (แก้ในสลิปไม่ได้)
+  source    String? @db.VarChar(20)
+
+  payslip Payslip @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+
+  @@index([payslipId, sortOrder])
+  @@map("payslip_lines")
+}
+
+// -----------------------------------------------------------------------------
+// 6c. ใบขอซื้อ (PR — Purchase Requisition)
+//
+// ทุกการเปลี่ยนสถานะต้องมีเหตุผลกำกับและถูกบันทึกลง purchase_request_events
+// รวมถึงการ "ยกเลิกกลับ" (revert) ใบที่อนุมัติไปแล้ว — ประวัติจึงอ่านย้อนได้ว่า
+// ใครอนุมัติ ใครถอนอนุมัติ และเพราะอะไร
+// -----------------------------------------------------------------------------
+
+/// กติกาว่าใบวงเงินเท่าไรต้องผ่านใครบ้าง
+///
+/// ตั้งเป็นช่วงวงเงิน: ใบที่ยอดตั้งแต่ minAmount ขึ้นไปต้องผ่านผู้อนุมัติตาม roles
+/// ตามลำดับ เช่น [admin, management] = หัวหน้าอนุมัติก่อน แล้วผู้บริหารอนุมัติปิดท้าย
+/// ไม่มีกติกาที่ตรงกับยอดนั้น = อนุมัติขั้นเดียวเหมือนเดิม (พฤติกรรมเดิมของระบบ)
+///
+/// เก็บเป็น "บทบาท" ไม่ใช่ตัวบุคคล — คนลาออกหรือย้ายตำแหน่งไม่ควรทำให้สายอนุมัติพัง
+model ApprovalPolicy {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  /// purchase | expense | advance
+  module    String   @db.VarChar(20)
+  minAmount Decimal  @default(0) @db.Decimal(15, 2)
+  /// ลำดับบทบาทที่ต้องอนุมัติ เช่น ["admin","management"]
+  roles     Json
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, module, minAmount])
+  @@index([companyId, module, isActive])
+  @@map("approval_policies")
+}
+
+/// การอนุมัติหนึ่งขั้นของเอกสารหนึ่งใบ
+///
+/// เอกสารจะเปลี่ยนเป็น "อนุมัติแล้ว" ก็ต่อเมื่อครบทุกขั้นที่กติกากำหนด — ระหว่างทาง
+/// สถานะยังเป็น "รออนุมัติ" เหมือนเดิม จึงไม่ต้องเพิ่มค่าในชนิดสถานะที่ระบบอื่นอ่านอยู่
+model ApprovalStep {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  module       String   @db.VarChar(20)
+  /// id ของเอกสารในโมดูลนั้น (ทุกโมดูลใช้ uuid)
+  documentId   String   @db.Uuid
+  stepIndex    Int
+  /// บทบาทที่ขั้นนี้ต้องการ
+  requiredRole String   @db.VarChar(20)
+  approvedById String   @db.Uuid
+  approvedAt   DateTime @default(now()) @db.Timestamptz(3)
+  note         String?  @db.Text
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  approvedBy User    @relation("ApprovalStepBy", fields: [approvedById], references: [id])
+
+  @@unique([module, documentId, stepIndex])
+  @@index([documentId])
+  @@map("approval_steps")
+}
+
+model PurchaseRequest {
+  id           String  @id @default(uuid()) @db.Uuid
+  companyId    String  @db.Uuid
+  prNumber     String  @db.VarChar(30) // PR-2569-0001
+  requesterId  String  @db.Uuid // employee ที่ขอซื้อ
+  departmentId String? @db.Uuid
+
+  /// ศูนย์ต้นทุน: คีย์สายธุรกิจ (van · catering · venue · agency) หรือ office = ค่าใช้จ่ายทั่วไปของออฟฟิศ
+  /// null = ใบเก่าที่ยังไม่ได้ระบุ (ดู lib/cost-center.js)
+  businessLine String? @db.VarChar(20)
+  title             String           @db.VarChar(255)
+  /// เหตุผลความจำเป็น — บังคับกรอก ผู้อนุมัติใช้ตัดสินใจจากช่องนี้
+  justification     String           @db.Text
+  priority          PurchasePriority @default(normal)
+  neededBy          DateTime?        @db.Date
+  suggestedSupplier String?          @db.VarChar(200)
+
+  currency    String  @default("THB") @db.VarChar(3)
+  subtotal    Decimal @default(0) @db.Decimal(15, 2)
+  vatAmount   Decimal @default(0) @db.Decimal(15, 2)
+  totalAmount Decimal @default(0) @db.Decimal(15, 2)
+  /// ราคาที่กรอกคิด VAT อย่างไร — none | inclusive | exclusive
+  ///
+  /// null = ยังไม่ได้เลือก (ฉบับร่างที่ยังกรอกไม่เสร็จ และใบเก่าที่ออกก่อนมีช่องนี้)
+  /// บังคับให้เลือกก่อนส่งขออนุมัติ เพราะ "1,070 บาท" ตีความได้สองแบบที่ต่างกัน 70 บาท
+  /// — ผู้อนุมัติกับฝ่ายบัญชีต้องอ่านตัวเลขเดียวกันแล้วเข้าใจตรงกัน
+  /// ใช้คำเดียวกับเอกสารขาย (SalesDocument.vatMode) เพื่อไม่ให้มีสองภาษาในระบบเดียว
+  vatMode     String? @db.VarChar(20)
+
+  status         PurchaseStatus @default(draft)
+  submittedAt    DateTime?      @db.Timestamptz(3)
+  approvedById   String?        @db.Uuid
+  approvedAt     DateTime?      @db.Timestamptz(3)
+  /// เหตุผลล่าสุดของการปฏิเสธ / ยกเลิก / ถอนอนุมัติ (ประวัติเต็มอยู่ที่ events)
+  decisionReason String?        @db.Text
+
+  attachmentKey String? @db.VarChar(500) // ใบเสนอราคาจากผู้ขาย (R2)
+
+  /// ---- สั่งซื้อ / รับของ (หลักฐานบังคับทุกใบ) ----
+  /// สั่งซื้อแล้ว = จ่ายเงินแล้ว ต้องแนบสลิปโอน · รับของ/รับบริการแล้ว ต้องแนบใบเสร็จรับเงิน
+  /// ถอยสถานะกลับ (unorder / unreceive) จะล้างไฟล์ของขั้นนั้นให้แนบใหม่
+  orderedAt       DateTime? @db.Timestamptz(3)
+  paymentSlipKey  String?   @db.VarChar(500)
+  paymentSlipName String?   @db.VarChar(255)
+  paymentRef      String?   @db.VarChar(100)
+  receivedAt      DateTime? @db.Timestamptz(3)
+  receiptKey      String?   @db.VarChar(500)
+  receiptName     String?   @db.VarChar(255)
+  note          String? @db.Text
+
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt DateTime? @db.Timestamptz(3)
+
+  company    Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  requester  Employee               @relation("PurchaseRequester", fields: [requesterId], references: [id])
+  department Department?            @relation(fields: [departmentId], references: [id])
+  approvedBy User?                  @relation("PurchaseApprovedBy", fields: [approvedById], references: [id])
+  items      PurchaseRequestItem[]
+  events     PurchaseRequestEvent[]
+
+  @@unique([companyId, prNumber])
+  @@index([companyId, status])
+  @@index([requesterId])
+  @@map("purchase_requests")
+  @@index([companyId, businessLine])
+}
+
+model PurchaseRequestItem {
+  id              String  @id @default(uuid()) @db.Uuid
+  requestId       String  @db.Uuid
+  sortOrder       Int     @default(0)
+  name            String  @db.VarChar(255)
+  spec            String? @db.Text // สเปก / รุ่น / ยี่ห้อที่ต้องการ
+  quantity        Decimal @default(1) @db.Decimal(12, 2)
+  unitLabel       String  @default("ชิ้น") @db.VarChar(32)
+  unitPrice       Decimal @default(0) @db.Decimal(12, 2) // ราคาประเมิน
+  lineTotal       Decimal @default(0) @db.Decimal(15, 2)
+  /// ผูกกับรายการในคลัง ถ้าเป็นของที่มีอยู่ในระบบแล้ว
+  inventoryItemId String? @db.Uuid
+  note            String? @db.VarChar(255)
+
+  request PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, sortOrder])
+  @@map("purchase_request_items")
+}
+
+/// ประวัติทุกการกระทำบนใบขอซื้อ พร้อมเหตุผล
+model PurchaseRequestEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  requestId  String   @db.Uuid
+  /// submit | approve | reject | cancel | revert | order | receive | update
+  action     String   @db.VarChar(20)
+  fromStatus String?  @db.VarChar(20)
+  toStatus   String?  @db.VarChar(20)
+  reason     String?  @db.Text
+  actorId    String?  @db.Uuid
+  actorName  String?  @db.VarChar(150)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  request PurchaseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, createdAt])
+  @@map("purchase_request_events")
+}
+
+// -----------------------------------------------------------------------------
+// 7. โมดูลธุรกิจ — Venue / Marketing / Inventory (Phase 2-3)
+// -----------------------------------------------------------------------------
+
+model Venue {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  name        String   @db.VarChar(255)
+  description String?  @db.Text
+  capacity    Int?
+  hourlyRate  Decimal? @db.Decimal(12, 2)
+  dailyRate   Decimal? @db.Decimal(12, 2)
+  address     String?  @db.Text
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bookings VenueBooking[]
+
+  @@index([companyId])
+  @@map("venues")
+}
+
+model VenueBooking {
+  id              String        @id @default(uuid()) @db.Uuid
+  companyId       String        @db.Uuid
+  venueId         String        @db.Uuid
+  customerName    String        @db.VarChar(255)
+  customerPhone   String?       @db.VarChar(50)
+  bookingType     String        @default("private_party") @db.VarChar(30) // private_party | filming
+  startAt         DateTime      @db.Timestamptz(3)
+  endAt           DateTime      @db.Timestamptz(3)
+  guestCount      Int?
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt       DateTime?     @db.Timestamptz(3)
+  quotedAmount    Decimal?      @db.Decimal(12, 2)
+  depositAmount   Decimal?      @db.Decimal(12, 2)
+  status          BookingStatus @default(tentative)
+  notes           String?       @db.Text
+  /// ใบเสนอราคาจากโมดูลเอกสารขาย (/sales/quotations) ที่เปิดการจองนี้ขึ้นมา
+  /// — ยอดและชื่อลูกค้าจึงตรงกับที่เสนอไปจริง ไม่ใช่ตัวเลขที่พิมพ์ใหม่
+  /// null = จองเองหน้างาน ไม่ได้มาจากใบเสนอราคา
+  salesDocumentId String?       @db.Uuid
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  venue   Venue   @relation(fields: [venueId], references: [id])
+
+  @@index([salesDocumentId])
+  @@index([companyId, startAt])
+  @@index([venueId, startAt])
+  @@map("venue_bookings")
+}
+
+model MarketingProject {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @db.Uuid
+  code            String    @db.VarChar(30)
+  name            String    @db.VarChar(255)
+  clientName      String    @db.VarChar(255)
+  serviceType     String?   @db.VarChar(80) // content | ads | seo | branding
+  budget          Decimal?  @db.Decimal(12, 2)
+  startDate       DateTime? @db.Date
+  dueDate         DateTime? @db.Date
+  status          String    @default("active") @db.VarChar(20) // draft | active | on_hold | done | cancelled
+  /// ใบเสนอราคาที่เปิดโครงการนี้ขึ้นมา (งานที่ขายให้ลูกค้าภายนอก)
+  salesDocumentId String?   @db.Uuid
+  /// true = งานการตลาดของบริษัทเราเอง ไม่ได้ขายให้ใคร จึงไม่มีใบเสนอราคาและไม่นับ
+  /// เป็นรายได้ — งบที่ใส่คือค่าใช้จ่ายที่ลงไปกับโปรดักต์ของตัวเอง
+  isInternal      Boolean   @default(false)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  videos    Video[]
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt DateTime? @db.Timestamptz(3)
+
+  @@unique([companyId, code])
+  @@index([salesDocumentId])
+  @@index([companyId, status])
+  @@map("marketing_projects")
+}
+
+model InventoryItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  /// supply | asset | product | part — ดู ITEM_TYPES ใน lib/inventory.js
+  /// "ทรัพย์สินของบริษัท" (asset) คือของที่เบิกแล้วต้องได้คืน ไม่ได้หมดไปเหมือนวัสดุ
+  itemType     String   @default("supply") @db.VarChar(20)
+  sku          String   @db.VarChar(50)
+  name         String   @db.VarChar(255)
+  unit         String   @default("ชิ้น") @db.VarChar(20)
+  category     String?  @db.VarChar(80)
+  quantity     Decimal  @default(0) @db.Decimal(12, 2)
+  reorderPoint Decimal  @default(0) @db.Decimal(12, 2)
+  unitCost     Decimal? @db.Decimal(12, 2)
+  location     String?  @db.VarChar(120)
+  /// storage key ของรูปสินค้า — เก็บ key ไม่ใช่ URL เพราะ URL ของ R2 หมดอายุ
+  imageKey     String?  @db.VarChar(500)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt DateTime?       @db.Timestamptz(3)
+
+  @@unique([companyId, sku])
+  @@index([companyId])
+  @@map("inventory_items")
+}
+
+model StockMovement {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @db.Uuid
+  itemId         String   @db.Uuid
+  movement       String   @db.VarChar(20) // receive | issue | adjust | waste
+  quantity       Decimal  @db.Decimal(12, 2)
+  /// ต้นทุนต่อหน่วย ณ เวลาที่เคลื่อนไหว — snapshot ไม่ join ย้อนหลัง
+  unitCostAtMove Decimal? @db.Decimal(12, 2)
+  reference      String?  @db.VarChar(120)
+  note           String?  @db.Text
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  item    InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@index([itemId])
+  @@map("stock_movements")
+}
+
+// -----------------------------------------------------------------------------
+// 7b. สายธุรกิจ (Business Lines) — จุดต่อขยายสำหรับธุรกิจใหม่ในอนาคต
+//
+// เป้าหมาย: เพิ่มธุรกิจใหม่โดย **ไม่ต้องรื้อโครงสร้าง**
+//
+//   ธุรกิจที่เก็บข้อมูลในระบบนี้เอง  -> เพิ่ม 1 แถวใน business_lines
+//                                     แล้วใช้ business_jobs เก็บงาน (ไม่ต้องสร้างตารางใหม่)
+//   ธุรกิจที่มีระบบของตัวเองอยู่แล้ว -> เพิ่ม 1 แถว + 1 ไฟล์ adapter ใน lib/business/adapters/
+//                                     ปฏิทิน แดชบอร์ด และหน้าสรุปจะเห็นมันทันที
+//
+// ปฏิทินหน้าแรกอ่านงานจาก registry ตัวเดียว (lib/business/registry.js)
+// ไม่ได้ผูกกับชื่อธุรกิจใด ๆ ในโค้ด — เพิ่มธุรกิจแล้วปฏิทินขึ้นเองโดยไม่ต้องแก้
+// -----------------------------------------------------------------------------
+
+model BusinessLine {
+  id          String  @id @default(uuid()) @db.Uuid
+  companyId   String  @db.Uuid
+  /// รหัสอ้างอิงในโค้ด เช่น catering | van | venue | agency | video
+  slug        String  @db.VarChar(40)
+  name        String  @db.VarChar(150)
+  nameEn      String? @db.VarChar(150)
+  /// ประเภทงานที่ธุรกิจนี้ผลิต ใช้เลือกไอคอน/คอลัมน์ในหน้ารวม
+  kind        String  @default("generic") @db.VarChar(30) // catering | rental | venue | service | production | retail | generic
+  /// internal    = เก็บงานในตาราง business_jobs ของระบบนี้
+  /// external_db = อ่านจากฐานข้อมูลของระบบเดิมโดยตรง
+  /// external_api = เรียกผ่าน REST
+  integration String  @default("internal") @db.VarChar(20)
+  /// ชื่อ adapter ใน lib/business/adapters/ (เว้นว่าง = ใช้ business_jobs)
+  adapter     String? @db.VarChar(40)
+  /// ตั้งค่าเฉพาะธุรกิจ เช่น { "databaseUrlEnv": "CATERING_DATABASE_URL" }
+  config      Json?
+
+  icon            String   @default("Briefcase") @db.VarChar(40) // ชื่อไอคอน lucide
+  colorHex        String   @default("#1d4ed8") @db.VarChar(9)
+  /// true = งานของธุรกิจนี้ขึ้นบนปฏิทินหน้าแรก
+  showOnCalendar  Boolean  @default(true)
+  showOnDashboard Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobs    BusinessJob[]
+
+  @@unique([companyId, slug])
+  @@index([companyId, isActive])
+  @@map("business_lines")
+}
+
+/// งานของสายธุรกิจที่เก็บข้อมูลในระบบนี้เอง
+/// ตารางกลางตัวนี้ทำให้ธุรกิจใหม่ไม่ต้องมีตารางของตัวเอง
+model BusinessJob {
+  id             String  @id @default(uuid()) @db.Uuid
+  companyId      String  @db.Uuid
+  businessLineId String  @db.Uuid
+  jobNumber      String? @db.VarChar(40)
+  title          String  @db.VarChar(255)
+  description    String? @db.Text
+
+  customerName  String? @db.VarChar(255)
+  customerPhone String? @db.VarChar(50)
+
+  startAt  DateTime  @db.Timestamptz(3)
+  endAt    DateTime? @db.Timestamptz(3)
+  isAllDay Boolean   @default(false)
+  location String?   @db.VarChar(255)
+
+  /// draft | confirmed | in_progress | done | cancelled
+  status String   @default("confirmed") @db.VarChar(20)
+  amount Decimal? @db.Decimal(15, 2)
+  cost   Decimal? @db.Decimal(15, 2)
+
+  assigneeId   String? @db.Uuid // employee ที่รับผิดชอบ
+  /// ฟิลด์เฉพาะธุรกิจที่ไม่คุ้มจะทำเป็นคอลัมน์ เช่น จำนวนแขก เมนู เส้นทาง
+  meta         Json?
+  /// ถ้างานนี้ถูกดึงเข้ามาจากระบบภายนอก
+  sourceSystem String? @db.VarChar(30)
+  sourceRef    String? @db.VarChar(60)
+
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  businessLine BusinessLine @relation(fields: [businessLineId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, startAt])
+  @@index([businessLineId, startAt])
+  @@index([sourceSystem, sourceRef])
+  @@map("business_jobs")
+}
+
+// -----------------------------------------------------------------------------
+// 8. Integration — หม้อโปรด (catering) + รถตู้ thenext vip (carcar)
+// -----------------------------------------------------------------------------
+
+/// ทะเบียนระบบภายนอกที่ดึงข้อมูลเข้ามาแสดงบน Dashboard รวม
+model ExternalSystem {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @db.Uuid
+  /// pinto (ขายอาหารปิ่นโตออนไลน์) | van (รถตู้ให้เช่าพร้อมคนขับ)
+  slug           String    @db.VarChar(30)
+  name           String    @db.VarChar(120)
+  /// rest = เรียกผ่าน HTTP API, db = อ่านจาก MySQL โดยตรง (รถตู้อยู่เซิร์ฟเวอร์เดียวกัน)
+  mode           String    @default("rest") @db.VarChar(10)
+  baseUrl        String?   @db.VarChar(255)
+  authType       String?   @db.VarChar(20) // jwt | apikey | cookie | none
+  credentials    Json? // เข้ารหัสก่อนบันทึก
+  isActive       Boolean   @default(true)
+  lastSyncAt     DateTime? @db.Timestamptz(3)
+  lastSyncStatus String?   @db.VarChar(20)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  company  Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  syncLogs IntegrationSyncLog[]
+
+  @@unique([companyId, slug])
+  @@map("external_systems")
+}
+
+model IntegrationSyncLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  systemId     String   @db.Uuid
+  resource     String   @db.VarChar(60) // orders | bookings | kpi
+  status       String   @db.VarChar(20) // success | failed
+  recordCount  Int      @default(0)
+  durationMs   Int?
+  errorMessage String?  @db.Text
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  system ExternalSystem @relation(fields: [systemId], references: [id], onDelete: Cascade)
+
+  @@index([systemId, createdAt])
+  @@map("integration_sync_logs")
+}
+
+// -----------------------------------------------------------------------------
+// 9. เอกสารขาย — ใบเสนอราคา / ใบแจ้งหนี้ / ใบเสร็จ / ใบกำกับภาษี
+//
+// ตารางเดียวครอบคลุมทุกชนิดเอกสาร แยกด้วย docType เพราะโครงเหมือนกันเกือบทั้งหมด
+// และร้านค้าไทยมักออก "ใบเสร็จรับเงิน/ใบกำกับภาษี" เป็นใบเดียว
+//
+// หลักสำคัญ: ข้อมูลผู้ออกและลูกค้าเก็บเป็น **snapshot** บนตัวเอกสาร
+// เอกสารทางบัญชีที่ออกไปแล้วต้องไม่เปลี่ยนตามข้อมูลบริษัท/ลูกค้าที่แก้ทีหลัง
+// -----------------------------------------------------------------------------
+
+model SalesDocument {
+  id         String         @id @default(uuid()) @db.Uuid
+  companyId  String         @db.Uuid
+  docType    SalesDocType
+  docNumber  String         @db.VarChar(40) // QT-2569-0001
+  status     SalesDocStatus @default(draft)
+  issueDate  DateTime       @db.Date
+  dueDate    DateTime?      @db.Date
+  validUntil DateTime?      @db.Date // ใบเสนอราคายืนราคาถึงวันที่
+  /// วันที่ให้บริการ/ส่งมอบงาน — วันรับรู้รายได้ตามเกณฑ์คงค้าง (ดู lib/revenue.js)
+  /// ว่าง = ใช้วันงานที่ผูกไว้ ถ้าไม่มีใช้วันที่ออกเอกสาร
+  serviceDate DateTime?      @db.Date
+
+  // ---- ผู้ออก (snapshot ณ วันที่ออกเอกสาร) ----
+  issuerSnapshot Json? // ชื่อ ที่อยู่ เลขภาษี สาขา โลโก้ ลายเซ็น
+
+  // ---- ลูกค้า (snapshot) ----
+  customerName    String  @db.VarChar(255)
+  customerTaxId   String? @db.VarChar(20)
+  customerBranch  String? @db.VarChar(100)
+  customerAddress String? @db.Text
+  customerPhone   String? @db.VarChar(50)
+  customerEmail   String? @db.VarChar(255)
+  contactPerson   String? @db.VarChar(150)
+
+  // ---- ยอดเงิน ----
+  subtotal          Decimal   @default(0) @db.Decimal(15, 2) // รวมก่อนส่วนลด
+  discountAmount    Decimal   @default(0) @db.Decimal(15, 2)
+  vatMode           VatMode   @default(none)
+  vatRate           Decimal   @default(0) @db.Decimal(5, 2)
+  vatBase           Decimal   @default(0) @db.Decimal(15, 2) // ฐานภาษี
+  vatAmount         Decimal   @default(0) @db.Decimal(15, 2)
+  grandTotal        Decimal   @default(0) @db.Decimal(15, 2) // ยอดสุทธิที่ต้องชำระ
+  withholdingRate   Decimal?  @db.Decimal(5, 2)
+  withholdingAmount Decimal   @default(0) @db.Decimal(15, 2)
+  netPayable        Decimal   @default(0) @db.Decimal(15, 2) // หลังหัก ณ ที่จ่าย
+  depositPercent    Decimal?  @db.Decimal(5, 2)
+  depositAmount     Decimal   @default(0) @db.Decimal(15, 2)
+  paidAmount        Decimal   @default(0) @db.Decimal(15, 2)
+  paymentMethod     String?   @db.VarChar(30) // cash | transfer | promptpay | cheque | credit
+  paymentRef        String?   @db.VarChar(120)
+  paidAt            DateTime? @db.Timestamptz(3)
+
+  notes         String? @db.Text // ข้อความถึงลูกค้า
+  internalNotes String? @db.Text // เห็นเฉพาะพนักงาน
+  terms         String? @db.Text // เงื่อนไข (คัดลอกจากค่าตั้งต้นของบริษัทตอนออกเอกสาร)
+
+  // ---- แชร์ลิงก์ให้ลูกค้าเซ็นรับ ----
+  /// sha256 ของ token ที่อยู่ใน URL — เก็บเฉพาะ hash เพื่อไม่ให้ลิงก์รั่วจากฐานข้อมูล
+  shareTokenHash String?   @unique @db.VarChar(64)
+  shareEnabled   Boolean   @default(false)
+  shareExpiresAt DateTime? @db.Timestamptz(3)
+  viewedAt       DateTime? @db.Timestamptz(3) // ลูกค้าเปิดลิงก์ครั้งแรกเมื่อไร
+
+  // ---- ผลการยืนยันจากลูกค้า ----
+  acceptedAt        DateTime? @db.Timestamptz(3)
+  acceptedByName    String?   @db.VarChar(150) // ชื่อที่ลูกค้ากรอก
+  acceptedSignature String?   @db.Text // ลายเซ็น PNG (data URL) จาก signature pad
+  acceptedNote      String?   @db.Text
+  acceptedIp        String?   @db.VarChar(64)
+  acceptedUserAgent String?   @db.VarChar(255)
+  rejectedAt        DateTime? @db.Timestamptz(3)
+  rejectReason      String?   @db.Text
+
+  // ---- ลายเซ็นฝั่งบริษัท (ภายใน) ----
+  //
+  // มีสองแบบที่ใช้แทนกันได้ ไม่ใช่สองขั้นตอนที่ต้องทำต่อกัน:
+  //   1. ลายเซ็นดิจิทัล — ติ๊กแล้วเอาไฟล์ลายเซ็นของบริษัทมาแปะ ใช้กับใบทั่วไปที่
+  //      ผู้มีอำนาจอนุมัติเป็นนโยบายไว้แล้ว ไม่ต้องรบกวนให้เซ็นทีละใบ
+  //   2. ลิงก์ให้ผู้บริหารเซ็น — ส่งลิงก์ไปให้เซ็นด้วยลายมือจริงบนมือถือ ใช้กับใบที่
+  //      ต้องการหลักฐานว่า "คนนี้เป็นคนอนุมัติใบนี้จริง" พร้อมเวลาและ IP
+  //
+  // ใบไหนมีลายเซ็นจริงจากข้อ 2 แล้ว จะใช้ลายนั้นเสมอแม้จะติ๊กข้อ 1 ไว้ด้วย —
+  // ลายมือจริงของคนที่กดเซ็นหนักแน่นกว่าไฟล์ที่แปะอัตโนมัติ
+  /// ติ๊กให้ลายเซ็นดิจิทัลของบริษัทขึ้นบนเอกสารใบนี้
+  useDigitalSignature Boolean @default(false)
+
+  /// sha256 ของ token ในลิงก์ให้ผู้บริหารเซ็น — คนละชุดกับลิงก์ของลูกค้า
+  /// เพื่อให้ปิดลิงก์ฝั่งใดฝั่งหนึ่งได้โดยไม่กระทบอีกฝั่ง
+  approvalTokenHash String?   @unique @db.VarChar(64)
+  approvalEnabled   Boolean   @default(false)
+  approvalExpiresAt DateTime? @db.Timestamptz(3)
+
+  /// ผลการเซ็นจากผู้บริหาร
+  internalSignedAt       DateTime? @db.Timestamptz(3)
+  internalSignerName     String?   @db.VarChar(150)
+  internalSignerPosition String?   @db.VarChar(100)
+  internalSignature      String?   @db.Text // ลายเซ็น PNG (data URL) จาก signature pad
+  internalSignerNote     String?   @db.Text
+  internalSignerIp       String?   @db.VarChar(64)
+
+  /// สายธุรกิจของเอกสารใบนี้ — van | catering | venue | agency (ดู lib/business-line.js)
+  /// null = ยังไม่ระบุ (เอกสารเก่าที่ออกก่อนมีช่องนี้ ยังเลือกได้ทุกโมดูล)
+  /// ใช้กรองว่าโมดูลไหนหยิบใบไหนไปเปิดงานได้ — กันการเปิดออเดอร์อาหารจากใบค่าเช่ารถ
+  businessLine String? @db.VarChar(20)
+
+  // ---- เซลผู้ขาย / ค่าคอมมิชชั่น (ดู lib/commission.js) ----
+  salesAgentId      String?  @db.Uuid
+  /// % ที่ตรึงไว้ตอนผูกเซล — เปลี่ยนเรทของเซลทีหลังไม่ย้อนมาเปลี่ยนใบที่ขายไปแล้ว
+  commissionPercent Decimal? @db.Decimal(5, 2)
+  /// เซลภายนอก: referral = ส่งงานให้บริษัทปิดเอง · closed = เซลปิดราคามาเอง (เลือกรายงาน)
+  commissionMode    String?  @db.VarChar(10)
+
+  // ---- ความเชื่อมโยง ----
+  convertedFromId String? @db.Uuid // ใบเสนอราคาต้นทาง
+  /// ที่มาของรายการ: manual | catering (หม้อโปรด) | van (thenext vip)
+  sourceSystem    String? @db.VarChar(20)
+  sourceRef       String? @db.VarChar(60) // id ในระบบต้นทาง
+
+  createdById  String    @db.Uuid
+  approvedById String?   @db.Uuid
+  approvedAt   DateTime? @db.Timestamptz(3)
+  /// เวลาที่ส่งให้ลูกค้า — ใช้เรียงลำดับบนไทม์ไลน์ ไม่ใช่แค่ดูจากสถานะปัจจุบัน
+  sentAt       DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt    DateTime? @db.Timestamptz(3)
+
+  company    Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy  User                   @relation("SalesDocCreatedBy", fields: [createdById], references: [id])
+  approvedBy User?                  @relation("SalesDocApprovedBy", fields: [approvedById], references: [id])
+  jobLinks   SalesDocumentJobLink[]
+  items      SalesDocumentItem[]
+  payments   SalesPayment[]
+  followUps  SalesFollowUp[]
+  whtCertificates SalesWhtCertificate[]
+  salesAgent      SalesAgent?       @relation(fields: [salesAgentId], references: [id], onDelete: SetNull)
+  commissions     SalesCommission[]
+  filmEstimates   FilmEstimate[]
+
+  convertedFrom SalesDocument?  @relation("DocConversion", fields: [convertedFromId], references: [id])
+  convertedTo   SalesDocument[] @relation("DocConversion")
+
+  @@unique([companyId, docNumber])
+  @@index([companyId, docType, status])
+  @@index([companyId, businessLine, status])
+  @@index([issueDate])
+  @@index([customerName])
+  @@map("sales_documents")
+}
+
+/// การติดตามหนี้หนึ่งครั้ง — โทร ส่งไลน์ ส่งอีเมล หรือไปพบ
+///
+/// แยกเป็นตารางแทนที่จะเขียนทับช่อง "ติดตามล่าสุด" ช่องเดียว เพราะสิ่งที่ทีมบัญชี
+/// ต้องการจริงคือ **ประวัติ**: ทวงไปกี่ครั้งแล้ว ใครรับปากว่าจะจ่ายวันไหน และ
+/// ผิดนัดมาแล้วกี่รอบ — ข้อมูลชุดนี้คือสิ่งที่ใช้ตัดสินใจว่าจะให้เครดิตต่อหรือหยุดส่งของ
+model SalesFollowUp {
+  id                String    @id @default(uuid()) @db.Uuid
+  companyId         String    @db.Uuid
+  documentId        String    @db.Uuid
+  /// call | line | email | visit | other
+  channel           String    @default("call") @db.VarChar(20)
+  note              String    @db.Text
+  /// วันที่ลูกค้ารับปากว่าจะจ่าย — null = ยังไม่ได้คำตอบ
+  promisedAt        DateTime? @db.Date
+  /// ยอดค้างชำระ ณ ตอนที่ติดตาม เก็บไว้เพื่อให้ประวัติอ่านย้อนได้ว่าทวงเรื่องเท่าไร
+  outstandingAtTime Decimal   @default(0) @db.Decimal(15, 2)
+  createdById       String    @db.Uuid
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  document  SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User          @relation("FollowUpCreatedBy", fields: [createdById], references: [id])
+
+  @@index([documentId, createdAt])
+  @@index([companyId, promisedAt])
+  @@map("sales_follow_ups")
+}
+
+/// การรับชำระเงินหนึ่งครั้งของเอกสารขาย
+///
+/// แยกเป็นตารางแทนที่จะเก็บยอดรวมช่องเดียวบนเอกสาร เพราะงานจริงเก็บเงินเป็นงวด —
+/// มัดจำ 50% ตอนตกลง แล้วอีก 50% ตอนส่งมอบ ยอดรวมบนเอกสาร (paidAmount) จึงเป็น
+/// **ผลรวมของตารางนี้** ไม่ใช่ตัวเลขที่พิมพ์ทับกันไปมาจนไม่รู้ว่าใครรับเงินงวดไหน
+///
+/// สลิปแนบเก็บเป็น storage key ของ R2 เหมือนใบเสร็จของระบบเบิกจ่าย
+model SalesPayment {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @db.Uuid
+  documentId String   @db.Uuid
+  /// deposit = มัดจำ · balance = ยอดคงเหลือ · other = อื่น ๆ (เช่นค่าปรับ ค่าส่วนต่าง)
+  kind       String   @default("deposit") @db.VarChar(20)
+  amount     Decimal  @db.Decimal(15, 2)
+  /// สัดส่วนที่คิดจากยอดรวม ถ้าผู้ใช้กรอกเป็น % (เก็บไว้อธิบายที่มาของตัวเลข)
+  percent    Decimal? @db.Decimal(5, 2)
+  method     String?  @db.VarChar(30) // transfer | cash | promptpay | cheque | credit
+  reference  String?  @db.VarChar(120)
+  /// สลิปโอนเงิน — storage key บน R2
+  slipKey    String?  @db.VarChar(500)
+  slipName   String?  @db.VarChar(255)
+  paidAt     DateTime @db.Timestamptz(3)
+  note       String?  @db.Text
+
+  recordedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, paidAt])
+  @@index([companyId, paidAt])
+  @@map("sales_payments")
+}
+
+/// หนังสือรับรองการหักภาษี ณ ที่จ่าย (50 ทวิ) ที่ลูกค้าส่งมาเมื่อหักภาษีไว้
+///
+/// เป็นหลักฐานเดียวที่ใช้เครดิตภาษีถูกหักตอนยื่น ภ.ง.ด.50/51 — หายไปคือเสียเครดิต
+/// ผูกกับเอกสารขาย ไม่ใช่งวดรับเงิน เพราะใบมักมาถึงทีหลังเงินเป็นสัปดาห์ และใบเสร็จ
+/// ที่ยืมงวดรับเงินจากใบเสนอราคาต้นทางก็ต้องแนบได้ ใบหนึ่งมีได้หลายฉบับ (มัดจำ · ยอดคงเหลือ)
+model SalesWhtCertificate {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  documentId   String    @db.Uuid
+  fileKey      String    @db.VarChar(500)
+  fileName     String?   @db.VarChar(255)
+  /// วันที่บนหนังสือรับรอง และยอดภาษีที่ถูกหัก — กรอกได้ไม่บังคับ ใช้กระทบยอดกับใบ
+  certDate     DateTime? @db.Date
+  taxAmount    Decimal?  @db.Decimal(15, 2)
+  uploadedById String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  company  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([companyId, certDate])
+  @@map("sales_wht_certificates")
+}
+
+model SalesDocumentItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  documentId     String  @db.Uuid
+  sortOrder      Int     @default(0)
+  name           String  @db.VarChar(255)
+  description    String? @db.Text
+  quantity       Decimal @default(1) @db.Decimal(12, 2)
+  unitLabel      String  @default("รายการ") @db.VarChar(32)
+  unitPrice      Decimal @default(0) @db.Decimal(12, 2)
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  lineTotal      Decimal @default(0) @db.Decimal(15, 2)
+  /// true = รายการยกเว้น VAT (เช่น ค่าบริการที่ไม่อยู่ในระบบภาษีมูลค่าเพิ่ม)
+  isVatExempt    Boolean @default(false)
+
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, sortOrder])
+  @@map("sales_document_items")
+}
+
+/// ตัวนับเลขที่เอกสาร แยกตามบริษัท / ชนิด / ปี
+/// อัปเดตในทรานแซกชันเดียวกับที่สร้างเอกสาร เลขจึงไม่มีทางซ้ำหรือข้าม
+model DocumentCounter {
+  id         String       @id @default(uuid()) @db.Uuid
+  companyId  String       @db.Uuid
+  docType    SalesDocType
+  year       Int
+  lastNumber Int          @default(0)
+  updatedAt  DateTime     @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, docType, year])
+  @@map("document_counters")
+}
+
+// -----------------------------------------------------------------------------
+// 10. AI Assistant — ประวัติแชท (สำรองจาก Cloudflare D1)
+//
+// ประวัติการสนทนาเก็บบน **Cloudflare D1** เป็นหลัก (lib/ai/store.js)
+// สองตารางนี้คือที่เก็บสำรองแบบเหมือนกันทุกฟิลด์ ใช้เมื่อยังไม่ได้ตั้งค่า D1
+// เพื่อให้ระบบแชททำงานได้ทันทีและย้ายไป D1 ได้โดยไม่ต้องแก้โค้ดที่เรียกใช้
+// -----------------------------------------------------------------------------
+
+model AiConversation {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  userId        String    @db.Uuid
+  title         String    @default("การสนทนาใหม่") @db.VarChar(200)
+  provider      String    @default("xai") @db.VarChar(20) // xai | gemini
+  model         String    @db.VarChar(60)
+  isPinned      Boolean   @default(false)
+  messageCount  Int       @default(0)
+  lastMessageAt DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt     DateTime? @db.Timestamptz(3)
+
+  messages AiMessage[]
+
+  @@index([userId, updatedAt])
+  @@index([companyId])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id               String   @id @default(uuid()) @db.Uuid
+  conversationId   String   @db.Uuid
+  role             String   @db.VarChar(12) // user | assistant | system
+  content          String   @db.Text
+  provider         String?  @db.VarChar(20)
+  model            String?  @db.VarChar(60)
+  promptTokens     Int?
+  completionTokens Int?
+  latencyMs        Int?
+  errorMessage     String?  @db.Text
+  /// ไฟล์ที่แนบมากับข้อความนี้ — [{ key, name, mimeType, size, kind }]
+  /// เก็บแค่ที่อยู่ไฟล์ ไม่เก็บเนื้อไฟล์ (ดู lib/ai/attachments.js)
+  attachments      Json?
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+// -----------------------------------------------------------------------------
+// 11. Audit Log (เอกสารข้อ 9)
+// -----------------------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String?  @db.Uuid
+  userId     String?  @db.Uuid
+  actorEmail String?  @db.VarChar(255) // เก็บซ้ำไว้ เผื่อ user ถูกลบ
+  action     String   @db.VarChar(80) // leave.approve | employee.update | login.success
+  entityType String?  @db.VarChar(50)
+  /// เก็บเป็นข้อความ เพราะโมดูลที่ยกมาจากระบบเดิม (รถตู้ · หม้อโปรด) ใช้ id เป็นตัวเลข
+  entityId   String?  @db.VarChar(64)
+  before     Json?
+  after      Json?
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(255)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company? @relation(fields: [companyId], references: [id])
+  user    User?    @relation(fields: [userId], references: [id])
+
+  @@index([companyId, createdAt])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+/// เอกสารขายที่ผูกกับงานในโมดูลธุรกิจ (ทริปรถตู้ · ออเดอร์หม้อโปรด)
+///
+/// ทำไมต้องเป็นตารางกลางแทนคอลัมน์เดียวบนตารางงาน:
+///   1. **งานหนึ่งมีได้หลายใบ** ลูกค้าบางรายให้เรียกเก็บเป็นรอบ (มัดจำรอบหนึ่ง
+///      ยอดที่เหลืออีกรอบ) ทริปเดียวจึงผูกกับใบแจ้งหนี้สองใบขึ้นไปได้
+///   2. **ใบไม่จำเป็นต้องเป็นใบเสนอราคา** ลูกค้าบางรายให้ออกใบแจ้งหนี้เลยโดยไม่มี
+///      ใบเสนอราคา ตารางนี้จึงเก็บ documentId เฉย ๆ ไม่สนใจว่าเป็นเอกสารชนิดไหน
+///   3. ฝั่งรถตู้เดิมผูกกันด้วย "ข้อความในหมายเหตุ" (อ้างอิงใบเสนอราคา XXX) ซึ่ง
+///      หาย่อนหลังไม่ได้ นับยอดไม่ได้ และพังทันทีที่มีคนแก้หมายเหตุ
+///
+/// `jobId` เก็บเป็นข้อความเพราะโมดูลที่ยกมาจากระบบเดิม (รถตู้ · หม้อโปรด) ใช้ id
+/// เป็นตัวเลข ส่วนโมดูลที่เขียนใหม่ใช้ uuid — หลักการเดียวกับ AuditLog.entityId
+model SalesDocumentJobLink {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @db.Uuid
+  documentId String   @db.Uuid
+  /// van_booking | catering_order
+  jobType    String   @db.VarChar(30)
+  jobId      String   @db.VarChar(64)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  /// ใบเดียวผูกกับงานเดียวได้ครั้งเดียว — กดสองทีไม่ทำให้ยอดถูกนับซ้ำ
+  @@unique([jobType, jobId, documentId])
+  @@index([documentId])
+  @@index([companyId, jobType])
+  @@map("sales_document_job_links")
+}
+
+/// ค่าตั้งค่าระดับระบบที่แก้ได้จากหน้าตั้งค่า ไม่ต้องแก้ไฟล์ .env แล้วรีสตาร์ท
+///
+/// ใช้เก็บค่าที่ผู้ดูแลอาจต้องเปลี่ยนเองภายหลัง เช่น การเชื่อมต่อ Cloudflare D1
+/// สำหรับประวัติแชท AI ค่าที่เป็นความลับ (`isSecret`) ถูกเข้ารหัส AES-256-GCM
+/// ก่อนบันทึกและไม่เคยถูกส่งกลับไปที่เบราว์เซอร์เป็นค่าเต็ม
+///
+/// ลำดับความสำคัญตอนอ่าน: ค่าในตารางนี้ก่อน แล้วค่อย fallback ไปที่ .env
+/// (ดู lib/settings.js) — .env จึงยังใช้ได้สำหรับการ deploy แบบอัตโนมัติ
+/// สเตทเม้นธนาคารประจำเดือน — ผู้ตรวจบัญชี/ฝ่ายบัญชีอัปโหลดที่ห้องผู้ตรวจบัญชี
+///
+/// เดือนหนึ่งมีได้หลายไฟล์ (หลายบัญชีธนาคาร หรือไฟล์แยกหน้า) · ลบแบบ soft delete
+/// เพราะเป็นหลักฐานทางบัญชี — ไฟล์บนที่เก็บยังอยู่และบันทึกการใช้งานชี้กลับมาได้
+model BankStatement {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @db.Uuid
+  /// เดือนของสเตทเม้น "YYYY-MM" (ค.ศ.)
+  month          String    @db.VarChar(7)
+  bankName       String?   @db.VarChar(100)
+  accountNo      String?   @db.VarChar(50)
+  note           String?   @db.VarChar(255)
+  fileKey        String    @db.VarChar(500)
+  fileName       String?   @db.VarChar(255)
+  fileSize       Int?
+  mimeType       String?   @db.VarChar(100)
+  uploadedById   String?   @db.Uuid
+  uploadedByName String?   @db.VarChar(150)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt      DateTime? @db.Timestamptz(3)
+  deletedById    String?   @db.Uuid
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, month])
+  @@map("bank_statements")
+}
+
+model SystemSetting {
+  key         String   @id @db.VarChar(80)
+  value       String?  @db.Text
+  isSecret    Boolean  @default(false)
+  category    String   @default("general") @db.VarChar(40)
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([category])
+  @@map("system_settings")
+}
+
+// =============================================================================
+// 12. รถตู้ให้เช่าพร้อมคนขับ — thenext vip
+//
+// ย้ายมาจากฐานข้อมูล `carcar` ของระบบเดิม (office.rr3000.com)
+//
+// **เจตนาที่ต้องรู้ก่อนอ่าน:** โดเมนนี้ใช้ primary key เป็น Int autoincrement
+// ไม่ใช่ uuid เหมือนตารางอื่นในไฟล์นี้ เพราะข้อมูลเดิมมี id เป็นตัวเลขและถูก
+// อ้างอิงข้ามตารางอยู่แล้ว การคง id เดิมไว้ทำให้ย้ายข้อมูลเป็นการคัดลอกตรง ๆ
+// ไม่ต้องไล่แม็พ foreign key ใหม่ทั้งระบบ และเลข booking/trip ที่ทีมจำได้ยังตรงเดิม
+// (สคริปต์ย้ายข้อมูลจะ setval ให้ sequence ต่อจาก id สูงสุดหลังนำเข้า)
+//
+// ทุกตารางเพิ่ม `companyId` เพื่อผูกเข้ากับระบบหลายบริษัท ซึ่งของเดิมไม่มี
+// =============================================================================
+
+model VanCar {
+  id                 Int       @id @default(autoincrement())
+  companyId          String    @db.Uuid
+  carName            String    @default("Alphard White") @db.VarChar(255)
+  carType            String?   @default("PETROL") @db.VarChar(20) // PETROL | ELECTRIC
+  costPerKm          Float
+  /// ชื่อฟิลด์นี้กำกวมมาจากระบบเดิม — สูตรจริงคือ ระยะทาง × ค่านี้ × ราคาน้ำมัน
+  /// จึงมีความหมายเป็น "ลิตรต่อกิโลเมตร" ไม่ใช่ "กิโลเมตรต่อลิตร"
+  /// คงชื่อเดิมไว้เพื่อให้ตัวเลขตรงกับที่ทีมคุ้นเคย
+  kmPerLiter         Float
+  driverDailyWage    Float     @default(0) // เลิกใช้แล้ว — ค่าแรงย้ายไปอยู่ที่คนขับแต่ละคน
+  driverOtRate       Float     @default(0)
+  currentMileage     Int       @default(0)
+  currentFuelPrice   Float?    @default(35)
+  depreciationPerDay Float?    @default(0)
+  otherDailyCost     Float?    @default(0)
+  inServiceAt        DateTime? @db.Timestamptz(3) // วันที่รถเข้าประจำการ (ใช้คิดค่าเสื่อมวันว่าง)
+  /// ระยะที่ควรเข้าศูนย์ครั้งถัดไป (กม.) นับจากเลขไมล์ครั้งล่าสุดที่เข้าซ่อมบำรุง
+  /// อยู่บนรถแต่ละคันเพราะรถต่างรุ่นมีระยะไม่เท่ากัน — ใช้เตือนใน lib/daily-digest.js
+  serviceIntervalKm  Int       @default(10000)
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bookings    VanBooking[]
+  trips       VanTrip[]
+  maintenance VanMaintenance[]
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt   DateTime?        @db.Timestamptz(3)
+
+  @@index([companyId])
+  @@map("van_cars")
+}
+
+model VanDriver {
+  id             Int      @id @default(autoincrement())
+  companyId      String   @db.Uuid
+  username       String   @unique @db.VarChar(50)
+  password       String   @db.VarChar(255) // bcrypt
+  fullName       String   @db.VarChar(100)
+  phone          String?  @db.VarChar(50)
+  dailyWage      Float    @default(0)
+  /// fulltime = พนักงานประจำ (มีเงินเดือน) · parttime = จ้างเป็นงาน
+  /// มีผลกับการคิดต้นทุน: คนประจำคิดค่าแรงรายวันตามที่ตั้งไว้ ส่วนพาร์ทไทม์จ่ายตามงาน
+  employmentType String   @default("fulltime") @db.VarChar(20)
+  licenseNo      String?  @db.VarChar(50)
+  note           String?  @db.Text
+  isBanned       Boolean  @default(false)
+  /// ผูกกับพนักงานในระบบหลัก ถ้าคนขับเป็นพนักงานบริษัท
+  employeeId     String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bookings    VanBooking[]
+  trips       VanTrip[]
+  maintenance VanMaintenance[]
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt   DateTime?        @db.Timestamptz(3)
+
+  @@index([companyId])
+  @@map("van_drivers")
+}
+
+model VanCustomer {
+  id             Int      @id @default(autoincrement())
+  companyId      String   @db.Uuid
+  name           String   @db.VarChar(255)
+  fullName       String?  @db.VarChar(255)
+  phone          String?  @db.VarChar(50)
+  contactChannel String?  @db.VarChar(100) // LINE / Facebook / โทรศัพท์ / Agency
+  email          String?  @db.VarChar(255)
+  lineId         String?  @db.VarChar(80)
+  /// ชื่อบริษัท/หน่วยงาน เมื่อลูกค้าเป็นนิติบุคคล — ใช้ตอนออกใบเสนอราคาให้ตรงกับผู้จ่ายจริง
+  organisation   String?  @db.VarChar(255)
+  taxId          String?  @db.VarChar(20)
+  address        String?  @db.Text
+  notes          String?  @db.Text
+  photoUrl       String?  @db.Text
+  idDocumentUrl  String?  @db.Text
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bookings  VanBooking[]
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt DateTime?    @db.Timestamptz(3)
+
+  @@unique([companyId, name])
+  @@index([companyId])
+  @@map("van_customers")
+}
+
+/// หมวดงาน เช่น รับส่งสนามบิน · ทัวร์ต่างจังหวัด · งานบริษัท
+model VanCategory {
+  id        Int      @id @default(autoincrement())
+  companyId String   @db.Uuid
+  name      String   @db.VarChar(100)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, name])
+  @@map("van_categories")
+}
+
+/// การจองล่วงหน้า — PENDING → CONFIRMED → IN_PROGRESS → COMPLETED / CANCELLED
+/// สามสถานะแรกถือว่า "ยังใช้รถอยู่" จึงถูกนับเวลาตรวจการจองชนกัน
+model VanBooking {
+  id               Int       @id @default(autoincrement())
+  companyId        String    @db.Uuid
+  customerId       Int?
+  customerName     String?   @db.VarChar(255)
+  customerPhone    String?   @db.VarChar(50)
+  carId            Int?
+  driverId         Int?
+  pickupAt         DateTime  @db.Timestamptz(3)
+  returnAt         DateTime  @db.Timestamptz(3)
+  pickupLocation   String?   @db.VarChar(500)
+  pickupMapUrl     String?   @db.VarChar(500)
+  dropoffLocation  String?   @db.VarChar(500)
+  dropoffMapUrl    String?   @db.VarChar(500)
+  depositSlipUrl   String?   @db.VarChar(500)
+  status           String    @default("PENDING") @db.VarChar(20)
+  /// TRANSFER = รับ-ส่งไปกลับ · LONG_TERM = เช่าต่อเนื่องหลายวัน
+  bookingType      String    @default("LONG_TERM") @db.VarChar(20)
+  passengerCount   Int?
+  estimatedPrice   Float?
+  depositAmount    Float?    @default(0)
+  paidAmount       Float?    @default(0)
+  notes            String?   @db.Text
+  category         String?   @db.VarChar(100)
+  tripId           Int? // ทริปที่เกิดขึ้นจริงหลังเริ่มเดินทาง
+  tripStartedAt    DateTime? @db.Timestamptz(3)
+  tripCompletedAt  DateTime? @db.Timestamptz(3)
+  confirmedAt      DateTime? @db.Timestamptz(3)
+  cancelledAt      DateTime? @db.Timestamptz(3)
+  cancelReason     String?   @db.VarChar(500)
+  /// เวลาที่ส่งการแจ้งเตือนล่วงหน้าไปแล้ว — กันส่งซ้ำเมื่อ cron รันหลายรอบ
+  reminder3dSentAt DateTime? @db.Timestamptz(3)
+  reminder1dSentAt DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  /// พนักงานที่เปิดงานนี้ — ใช้ตอบว่า "ใครเป็นคนรับงานนี้เข้ามา" ในหน้ารายละเอียด
+  /// งานเก่าที่บันทึกก่อนมีช่องนี้เป็น null แล้วอ่านย้อนจาก Audit Log แทน
+  createdById String? @db.Uuid
+
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer  VanCustomer? @relation(fields: [customerId], references: [id])
+  car       VanCar?      @relation(fields: [carId], references: [id])
+  driver    VanDriver?   @relation(fields: [driverId], references: [id])
+  contract  VanContract?
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt DateTime?    @db.Timestamptz(3)
+
+  @@index([companyId, status])
+  @@index([pickupAt])
+  @@index([returnAt])
+  @@index([carId, pickupAt])
+  @@index([driverId, pickupAt])
+  @@map("van_bookings")
+}
+
+/// สัญญาใช้บริการเช่ารถพร้อมคนขับที่ลูกค้าเซ็นก่อนออกรถ
+///
+/// หนึ่งงานมีได้หนึ่งสัญญา (bookingId เป็น unique) — เซ็นแล้วแก้ไม่ได้
+/// ต้องยกเลิกแล้วเซ็นใหม่ เพราะเอกสารที่ลูกค้าเซ็นไปแล้วถูกแก้ทีหลังได้ไม่มีค่าเป็นหลักฐาน
+///
+/// **termsSnapshot เก็บข้อความสัญญาทั้งฉบับ ณ วันที่เซ็น** ไม่ใช่แค่อ้างอิงเวอร์ชัน —
+/// เงื่อนไขในโค้ดถูกแก้เมื่อไร สัญญาเก่าต้องยังแสดงข้อความเดิมที่ลูกค้าอ่านและเซ็นจริง
+model VanContract {
+  id           Int    @id @default(autoincrement())
+  companyId    String @db.Uuid
+  bookingId    Int    @unique
+  /// metro = กรุงเทพฯ–ปริมณฑล · provincial = ต่างจังหวัด (คนละอัตราค่าบริการ)
+  contractType String @db.VarChar(20)
+
+  // ---- ช่องที่กรอกบนสัญญา ----
+  customerName   String    @db.VarChar(255)
+  rentalStart    DateTime? @db.Date
+  rentalEnd      DateTime? @db.Date
+  totalDays      Int?
+  pickupLocation String?   @db.VarChar(500)
+
+  /// ลายเซ็นลูกค้าเป็น data URL (PNG) — เก็บในสัญญาเลยเหมือนใบเสนอราคาที่ลูกค้าเซ็น
+  /// เอกสารจึงสมบูรณ์ในตัว ไม่ต้องพึ่งไฟล์แนบที่อาจหายไปจากที่เก็บ
+  signature String  @db.Text
+  /// รูปบัตรประชาชน/พาสปอร์ตที่แนบเป็นหลักฐาน (storage key)
+  idCardKey String? @db.VarChar(500)
+
+  /// ข้อความสัญญาทั้งฉบับ ณ ตอนเซ็น — [{heading, items[]}]
+  termsSnapshot Json
+  termsVersion  String @db.VarChar(20)
+
+  signedAt      DateTime @default(now()) @db.Timestamptz(3)
+  signedIp      String?  @db.VarChar(64)
+  /// พนักงานที่เปิดให้ลูกค้าเซ็น — ลูกค้าเซ็นบนเครื่องของพนักงานหน้างาน
+  witnessedById String?  @db.Uuid
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  booking     VanBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  witnessedBy User?      @relation(fields: [witnessedById], references: [id])
+
+  @@index([companyId, signedAt])
+  @@map("van_contracts")
+}
+
+/// ทริปที่เกิดขึ้นจริง พร้อมต้นทุนและกำไร
+///
+/// สูตรต้นทุนคัดลอกจากระบบเดิมทุกตัวแปร เพื่อให้ตัวเลขตรงกับที่ทีมเคยเห็น:
+///   ต้นทุน = ค่าเสื่อม/วัน + ค่าใช้จ่ายอื่น/วัน + ค่าน้ำมัน + ทางด่วน + ค่าแรงคนขับ + OT
+///   กำไร   = ราคาที่เสนอ − ต้นทุนรวม
+/// ตัวเลขทั้งหมดถูก snapshot ไว้บนแถว ไม่คำนวณสดจากค่าตั้งค่าปัจจุบัน
+model VanTrip {
+  id           Int     @id @default(autoincrement())
+  companyId    String  @db.Uuid
+  bookingId    Int?
+  customerName String? @db.VarChar(255)
+  destination  String? @db.VarChar(255)
+  category     String? @db.VarChar(255)
+  /// ESTIMATED → ACCEPTED → IN_PROGRESS → PENDING_REVIEW → COMPLETED (หรือ CANCELLED)
+  ///
+  /// PENDING_REVIEW เป็นด่านที่เพิ่มเข้ามา: คนขับปิดงานแล้วแต่ยังไม่รู้ต้นทุนจริง
+  /// จนกว่าแอดมินจะใส่ค่าทางด่วนและค่าใช้จ่ายอื่นให้ครบ กำไรของทริปจึงยังไม่นิ่ง
+  /// — งานจะนับเป็นรายได้ของเดือน (completedAt) ต่อเมื่อผ่านการรีวิวแล้วเท่านั้น
+  status       String  @default("ESTIMATED") @db.VarChar(20)
+
+  // ประเมินก่อนเดินทาง
+  estDistance Float?
+  estDays     Int?
+  estPrice    Float?
+  quotedTotal Float?
+
+  // ผลจริงหลังจบงาน
+  actualDistance  Float?
+  actualFuelCost  Float?
+  actualTollCost  Float?
+  actualOtHours   Float?
+  /// ค่าแรงคนขับที่ใช้คิดต้นทุนของทริปนี้ — พาร์ทไทม์ตกลงกันเป็นงาน ไม่มีอัตราตายตัว
+  /// เก็บไว้เพราะอัตราในทะเบียนคนขับเปลี่ยนได้ทีหลัง แล้วต้นทุนย้อนหลังจะอ่านไม่ตรง
+  driverWageUsed  Float?
+  actualTotalCost Float?
+  netProfit       Float?
+  fuelPriceUsed   Decimal? @db.Decimal(10, 2)
+
+  startMileage  Int?
+  endMileage    Int?
+  travelStartAt DateTime? @db.Timestamptz(3)
+  completedAt   DateTime? @db.Timestamptz(3)
+
+  // หลักฐานสภาพรถก่อน–หลัง (เก็บบน R2)
+  startOdometerImg   String? @db.VarChar(255)
+  endOdometerImg     String? @db.VarChar(255)
+  interiorImg        String? @db.VarChar(255)
+  middleSeatImg      String? @db.VarChar(255)
+  backSeatImg        String? @db.VarChar(255)
+  trunkImg           String? @db.VarChar(255)
+  startConditionImgs String? @db.Text // JSON array ของ URL จากระบบเดิม
+
+  // ---- ขั้นตอนการทำงานจริงหน้างาน ----
+  /// เวลาที่กด "รับงาน" — กดล่วงหน้าไม่ได้ ต้องถึงเวลารับรถแล้วเท่านั้น (lib/van-job.js)
+  acceptedAt        DateTime? @db.Timestamptz(3)
+  acceptedById      String?   @db.Uuid
+  /// รูปสภาพรถก่อนเริ่มงาน แยกรอบคันกับภายใน — เก็บเป็น array ของ storage key
+  startExteriorImgs Json?
+  startInteriorImgs Json?
+  /// รูปสภาพรถตอนจบงาน (รอบคัน)
+  endExteriorImgs   Json?
+  /// เลขไมล์ที่ AI อ่านได้จากรูป เก็บแยกจากเลขที่คนยืนยัน เพื่อให้ตรวจย้อนได้ว่าเคยอ่านผิดไหม
+  startMileageOcr   Int?
+  endMileageOcr     Int?
+
+  // ---- การรีวิวของแอดมินหลังคนขับปิดงาน ----
+  reviewedAt      DateTime? @db.Timestamptz(3)
+  reviewedById    String?   @db.Uuid
+  /// ค่าใช้จ่ายอื่นนอกเหนือจากน้ำมัน/ทางด่วน — [{label, amount}]
+  /// ค่าใช้จ่ายที่เรียกเก็บลูกค้าเพิ่มหลังจบงาน (OT · ทางด่วน · เดินทางเพิ่ม) — [{ label, amount }]
+  /// quotedTotal = ราคาเดิม + extraChargeTotal (รายงานรายได้/กำไรอ่าน quotedTotal ตัวเดียว)
+  extraCharges     Json?
+  extraChargeTotal Float?  @default(0)
+  otherCosts      Json?
+  actualOtherCost Float?    @default(0)
+  reviewNote      String?   @db.Text
+
+  driverRemarks String?   @db.Text
+  editLogs      String?   @db.Text // ประวัติการแก้ไขจากระบบเดิม
+  carId         Int?
+  driverId      Int?
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt     DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  company Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  car     VanCar?    @relation(fields: [carId], references: [id])
+  driver  VanDriver? @relation(fields: [driverId], references: [id])
+
+  @@index([companyId, status])
+  @@index([driverId])
+  @@index([carId])
+  @@index([completedAt])
+  @@map("van_trips")
+}
+
+model VanMaintenance {
+  id               Int       @id @default(autoincrement())
+  companyId        String    @db.Uuid
+  carId            Int?
+  driverId         Int?
+  description      String    @db.Text
+  cost             Float
+  mileageAtService Int
+  /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
+  deletedAt        DateTime? @db.Timestamptz(3)
+  date             DateTime  @default(now()) @db.Timestamptz(3)
+  category         String?   @db.VarChar(255)
+  evidenceImg      String?   @db.VarChar(255)
+  isCancelled      Boolean   @default(false)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+
+  company Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  car     VanCar?    @relation(fields: [carId], references: [id])
+  driver  VanDriver? @relation(fields: [driverId], references: [id])
+
+  @@index([companyId, date])
+  @@map("van_maintenance")
+}
+
+// =============================================================================
+// 13. ขายอาหารปิ่นโตออนไลน์ — หม้อโปรด
+//
+// ย้ายมาจากฐานข้อมูล `catering` ของระบบเดิม (NestJS + TypeORM)
+// ใช้ Int autoincrement ด้วยเหตุผลเดียวกับโดเมนรถตู้
+//
+// หลักการที่ระบบเดิมยึดไว้และคงไว้ที่นี่:
+//   1. ต้นทุนต้องแม่น — บันทึก unit_cost ณ เวลาที่ใช้วัตถุดิบ ไม่ join ย้อนหลัง
+//   2. FEFO ไม่ใช่ FIFO — ของสดถูกใช้ตามวันหมดอายุที่ใกล้ที่สุดก่อน
+//   3. สถานะเป็นตาราง ไม่ใช่ ENUM — เพิ่มสถานะได้โดยไม่ต้อง migrate
+//   4. Soft delete ทุกที่ที่ต้องตรวจย้อนหลัง
+//
+// หมายเหตุ: ระบบเดิมใช้ generated column (line_total, total_cost, estimated_profit,
+// outstanding_amount) ซึ่ง Prisma ประกาศไม่ได้ — ที่นี่เป็นคอลัมน์ธรรมดาที่คำนวณ
+// ในโค้ด (lib/catering.js) ตอนบันทึก ค่าที่ย้ายมาจึงเท่าเดิมทุกแถว
+// =============================================================================
+
+model CtrCustomer {
+  id              Int       @id @default(autoincrement())
+  companyId       String    @db.Uuid
+  customerCode    String    @db.VarChar(32)
+  customerType    String    @default("individual") @db.VarChar(20) // individual | organization
+  fullName        String    @db.VarChar(128)
+  displayName     String?   @db.VarChar(128)
+  imageUrl        String?   @db.VarChar(512)
+  phone           String    @db.VarChar(32)
+  phoneAlt        String?   @db.VarChar(32)
+  email           String?   @db.VarChar(190)
+  lineId          String?   @db.VarChar(64)
+  taxId           String?   @db.VarChar(20)
+  isVatRegistered Boolean   @default(false)
+  notes           String?   @db.Text
+  totalOrders     Int       @default(0)
+  lifetimeValue   Decimal   @default(0) @db.Decimal(15, 2)
+  lastOrderAt     DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt       DateTime? @db.Timestamptz(3)
+
+  company    Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  addresses  CtrCustomerAddress[]
+  quotations CtrQuotation[]
+  orders     CtrOrder[]
+
+  @@unique([companyId, customerCode])
+  @@index([companyId])
+  @@index([phone])
+  @@map("ctr_customers")
+}
+
+model CtrCustomerAddress {
+  id             Int       @id @default(autoincrement())
+  customerId     Int
+  label          String    @db.VarChar(64) // บ้าน · วัด · ที่ทำงาน
+  addressType    String    @default("home") @db.VarChar(16) // home | work | other
+  recipientName  String?   @db.VarChar(128)
+  recipientPhone String?   @db.VarChar(32)
+  addressLine1   String    @db.VarChar(255)
+  addressLine2   String?   @db.VarChar(255)
+  subdistrict    String?   @db.VarChar(64)
+  district       String?   @db.VarChar(64)
+  province       String?   @db.VarChar(64)
+  postalCode     String?   @db.VarChar(10)
+  latitude       Decimal?  @db.Decimal(10, 7)
+  longitude      Decimal?  @db.Decimal(10, 7)
+  deliveryNotes  String?   @db.Text // ทางเข้า จุดสังเกต
+  isDefault      Boolean   @default(false)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt      DateTime? @db.Timestamptz(3)
+
+  customer   CtrCustomer   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  deliveries CtrDelivery[]
+
+  @@index([customerId])
+  @@map("ctr_customer_addresses")
+}
+
+model CtrSupplier {
+  id               Int       @id @default(autoincrement())
+  companyId        String    @db.Uuid
+  supplierCode     String    @db.VarChar(32)
+  name             String    @db.VarChar(128)
+  contactPerson    String?   @db.VarChar(128)
+  phone            String?   @db.VarChar(32)
+  email            String?   @db.VarChar(190)
+  lineId           String?   @db.VarChar(64)
+  address          String?   @db.Text
+  taxId            String?   @db.VarChar(20)
+  paymentTermsDays Int       @default(0)
+  isActive         Boolean   @default(true)
+  totalPurchases   Decimal   @default(0) @db.Decimal(15, 2)
+  onTimeRate       Decimal?  @db.Decimal(5, 2)
+  defectRate       Decimal?  @db.Decimal(5, 2)
+  notes            String?   @db.Text
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt        DateTime? @db.Timestamptz(3)
+
+  company Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lots    CtrInventoryLot[]
+
+  @@unique([companyId, supplierCode])
+  @@map("ctr_suppliers")
+}
+
+model CtrMaterialCategory {
+  id        Int      @id @default(autoincrement())
+  companyId String   @db.Uuid
+  code      String   @db.VarChar(32)
+  name      String   @db.VarChar(64)
+  parentId  Int?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  materials CtrMaterial[]
+
+  @@unique([companyId, code])
+  @@map("ctr_material_categories")
+}
+
+model CtrMaterial {
+  id                   Int       @id @default(autoincrement())
+  companyId            String    @db.Uuid
+  sku                  String    @db.VarChar(32)
+  name                 String    @db.VarChar(128)
+  categoryId           Int?
+  baseUnit             String    @db.VarChar(16) // g · kg · ml · l · pcs · pack
+  reorderPoint         Decimal   @default(0) @db.Decimal(12, 3)
+  reorderQuantity      Decimal   @default(0) @db.Decimal(12, 3)
+  expiryAlertDays      Int       @default(3)
+  defaultShelfLifeDays Int?
+  isPerishable         Boolean   @default(true)
+  lastPurchasePrice    Decimal?  @db.Decimal(12, 4)
+  avgCost              Decimal?  @db.Decimal(12, 4) // ต้นทุนถัวเฉลี่ยถ่วงน้ำหนัก
+  totalStock           Decimal   @default(0) @db.Decimal(12, 3)
+  totalStockValue      Decimal   @default(0) @db.Decimal(15, 2)
+  imageUrl             String?   @db.VarChar(512)
+  notes                String?   @db.Text
+  isActive             Boolean   @default(true)
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt            DateTime? @db.Timestamptz(3)
+
+  company     Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category    CtrMaterialCategory?    @relation(fields: [categoryId], references: [id])
+  lots        CtrInventoryLot[]
+  ingredients CtrRecipeIngredient[]
+  wasteLogs   CtrWasteLog[]
+  usages      CtrOrderMaterialUsage[]
+  movements   CtrStockMovement[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, isActive])
+  @@map("ctr_materials")
+}
+
+/// ล็อตวัตถุดิบ — หัวใจของ FEFO
+/// index (materialId, status, expiryDate, remainingQuantity) คือตัวที่ทำให้
+/// การเลือกล็อตที่หมดอายุก่อนทำได้เร็วโดยไม่ต้องสแกนทั้งตาราง
+model CtrInventoryLot {
+  id                Int       @id @default(autoincrement())
+  companyId         String    @db.Uuid
+  lotNumber         String    @db.VarChar(64) // LOT-YYYYMMDD-####
+  externalLotNumber String?   @db.VarChar(64) // เลขล็อตของผู้ขาย
+  materialId        Int
+  supplierId        Int?
+  receivedDate      DateTime  @db.Date
+  expiryDate        DateTime? @db.Date // null = ไม่ใช่ของสด
+  manufactureDate   DateTime? @db.Date
+  initialQuantity   Decimal   @db.Decimal(12, 3)
+  remainingQuantity Decimal   @db.Decimal(12, 3)
+  reservedQuantity  Decimal   @default(0) @db.Decimal(12, 3)
+  unitCost          Decimal   @db.Decimal(12, 4)
+  totalCost         Decimal   @default(0) @db.Decimal(15, 2) // เดิมเป็น generated column
+  purchaseOrderRef  String?   @db.VarChar(64)
+  invoiceRef        String?   @db.VarChar(64)
+  status            String    @default("active") @db.VarChar(20) // active | depleted | expired | quarantined | disposed
+  notes             String?   @db.Text
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt         DateTime? @db.Timestamptz(3)
+
+  company   Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  material  CtrMaterial             @relation(fields: [materialId], references: [id])
+  supplier  CtrSupplier?            @relation(fields: [supplierId], references: [id])
+  movements CtrStockMovement[]
+  wasteLogs CtrWasteLog[]
+  usages    CtrOrderMaterialUsage[]
+
+  @@unique([companyId, lotNumber])
+  @@index([materialId, status, expiryDate, remainingQuantity]) // FEFO pick
+  @@index([expiryDate])
+  @@map("ctr_inventory_lots")
+}
+
+model CtrStockMovement {
+  id               Int      @id @default(autoincrement())
+  companyId        String   @db.Uuid
+  lotId            Int
+  /// เก็บซ้ำจากล็อต เพื่อให้ดูประวัติรายวัตถุดิบได้โดยไม่ต้อง join ทุกครั้ง
+  materialId       Int
+  /// receive · consume · waste · adjust_in · adjust_out · reserve · unreserve · transfer · return
+  movementType     String   @db.VarChar(20)
+  quantity         Decimal  @db.Decimal(12, 3) // บวก = เข้า, ลบ = ออก
+  unitCostSnapshot Decimal? @db.Decimal(12, 4)
+  referenceType    String?  @db.VarChar(64)
+  referenceId      Int?
+  performedBy      String?  @db.VarChar(150)
+  notes            String?  @db.VarChar(255)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lot      CtrInventoryLot @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  material CtrMaterial     @relation(fields: [materialId], references: [id])
+
+  @@index([lotId, createdAt])
+  @@index([companyId, createdAt])
+  @@index([materialId, createdAt])
+  @@map("ctr_stock_movements")
+}
+
+model CtrWasteLog {
+  id               Int      @id @default(autoincrement())
+  companyId        String   @db.Uuid
+  lotId            Int
+  materialId       Int // เก็บซ้ำไว้เพื่อให้ query วิเคราะห์ไม่ต้อง join
+  /// spoilage · preparation · cooking · customer_return · expired · damaged · other
+  wasteType        String   @db.VarChar(20)
+  quantity         Decimal  @db.Decimal(12, 3)
+  unitCostSnapshot Decimal  @db.Decimal(12, 4)
+  totalCost        Decimal  @default(0) @db.Decimal(15, 2) // เดิมเป็น generated column
+  orderId          Int?
+  reason           String?  @db.VarChar(255)
+  /// ชื่อผู้บันทึก — เก็บเป็นข้อความ ไม่ผูก FK เพราะระบบเดิมใช้ผู้ใช้คนละชุดกับระบบนี้
+  reportedBy       String?  @db.VarChar(150)
+  occurredAt       DateTime @default(now()) @db.Timestamptz(3)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lot      CtrInventoryLot @relation(fields: [lotId], references: [id])
+  material CtrMaterial     @relation(fields: [materialId], references: [id])
+  order    CtrOrder?       @relation(fields: [orderId], references: [id])
+
+  @@index([companyId, occurredAt])
+  @@index([materialId])
+  @@map("ctr_waste_logs")
+}
+
+model CtrMenuCategory {
+  id        Int      @id @default(autoincrement())
+  companyId String   @db.Uuid
+  code      String   @db.VarChar(32)
+  name      String   @db.VarChar(64)
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  menus   CtrMenu[]
+
+  @@unique([companyId, code])
+  @@map("ctr_menu_categories")
+}
+
+model CtrMenu {
+  id              Int       @id @default(autoincrement())
+  companyId       String    @db.Uuid
+  menuCode        String    @db.VarChar(32)
+  name            String    @db.VarChar(128)
+  categoryId      Int?
+  description     String?   @db.Text
+  imageUrl        String?   @db.VarChar(512)
+  unitPrice       Decimal   @db.Decimal(12, 2)
+  unitLabel       String    @default("ที่") @db.VarChar(32)
+  prepTimeMinutes Int?
+  cookTimeMinutes Int?
+  servingSize     String?   @db.VarChar(64)
+  estimatedCost   Decimal?  @db.Decimal(12, 4) // จากสูตรที่ใช้งานอยู่
+  estimatedMargin Decimal?  @db.Decimal(5, 2)
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt       DateTime? @db.Timestamptz(3)
+
+  company        Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category       CtrMenuCategory?   @relation(fields: [categoryId], references: [id])
+  recipes        CtrRecipe[]
+  quotationItems CtrQuotationItem[]
+  orderItems     CtrOrderItem[]
+
+  @@unique([companyId, menuCode])
+  @@index([companyId, isActive])
+  @@map("ctr_menus")
+}
+
+/// สูตรอาหารแบบมีเวอร์ชัน — ออเดอร์ล็อกเวอร์ชันที่ใช้ไว้ ต้นทุนย้อนหลังจึงไม่เพี้ยน
+/// เมื่อมีการปรับสูตรภายหลัง
+model CtrRecipe {
+  id                  Int       @id @default(autoincrement())
+  companyId           String    @db.Uuid
+  menuId              Int
+  version             Int
+  name                String?   @db.VarChar(128)
+  yieldQuantity       Decimal   @default(1) @db.Decimal(10, 3)
+  preparationNotes    String?   @db.Text
+  cookingInstructions String?   @db.Text
+  totalCost           Decimal?  @db.Decimal(12, 4)
+  costPerUnit         Decimal?  @db.Decimal(12, 4)
+  effectiveFrom       DateTime  @db.Date
+  effectiveUntil      DateTime? @db.Date // null = เป็นสูตรที่ใช้อยู่
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  company     Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  menu        CtrMenu               @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  ingredients CtrRecipeIngredient[]
+  orderItems  CtrOrderItem[]
+
+  @@unique([menuId, version])
+  @@index([companyId])
+  @@map("ctr_recipes")
+}
+
+model CtrRecipeIngredient {
+  id          Int     @id @default(autoincrement())
+  recipeId    Int
+  materialId  Int
+  quantity    Decimal @db.Decimal(12, 3)
+  unit        String  @db.VarChar(16)
+  isOptional  Boolean @default(false)
+  preparation String? @db.VarChar(128) // หั่น · สับ · ตำ
+  sortOrder   Int     @default(0)
+  notes       String? @db.VarChar(255)
+
+  recipe   CtrRecipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  material CtrMaterial @relation(fields: [materialId], references: [id])
+
+  @@index([recipeId, sortOrder])
+  @@map("ctr_recipe_ingredients")
+}
+
+/// สถานะเป็นตาราง ไม่ใช่ ENUM — เพิ่มสถานะใหม่ได้โดยไม่ต้อง migrate
+model CtrOrderStatus {
+  id            Int     @id @default(autoincrement())
+  companyId     String  @db.Uuid
+  code          String  @db.VarChar(32) // quoted · deposit_paid · pre_prep · cooking · packing · out_for_delivery · completed · on_hold · cancelled
+  nameTh        String  @db.VarChar(64)
+  nameEn        String  @db.VarChar(64)
+  colorHex      String? @db.VarChar(9)
+  sortOrder     Int     @default(0)
+  isTerminal    Boolean @default(false)
+  isCancellable Boolean @default(true)
+  description   String? @db.VarChar(255)
+
+  company  Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders   CtrOrder[]
+  fromRows CtrOrderStatusHistory[] @relation("CtrHistoryFrom")
+  toRows   CtrOrderStatusHistory[] @relation("CtrHistoryTo")
+
+  @@unique([companyId, code])
+  @@map("ctr_order_statuses")
+}
+
+/// การเปลี่ยนสถานะที่อนุญาต — เก็บในฐานข้อมูล ไม่ได้ hard-code ในโค้ด
+model CtrOrderStatusTransition {
+  id                Int     @id @default(autoincrement())
+  companyId         String  @db.Uuid
+  fromStatusId      Int
+  toStatusId        Int
+  requiresNote      Boolean @default(false)
+  // รหัสตำแหน่งที่เปลี่ยนสถานะนี้ได้ เช่น ["admin","manager"] — ว่างคือใครก็ได้
+  // เป็นรหัสของระบบเดิม ยังไม่ได้แม็พเข้ากับ role ของระบบนี้ (lib/rbac.js)
+  requiredRoleCodes Json?
+  description       String? @db.VarChar(255)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, fromStatusId, toStatusId])
+  @@map("ctr_order_status_transitions")
+}
+
+model CtrQuotation {
+  id                       Int       @id @default(autoincrement())
+  companyId                String    @db.Uuid
+  quotationNumber          String    @db.VarChar(32) // QT-YYYYMM-####
+  customerId               Int
+  deliveryAddressId        Int?
+  currentVersion           Int       @default(1)
+  status                   String    @default("draft") @db.VarChar(32) // draft · sent · negotiating · approved · rejected · expired · cancelled
+  eventDate                DateTime? @db.Date
+  eventDescription         String?   @db.Text
+  subtotal                 Decimal   @default(0) @db.Decimal(15, 2)
+  discountAmount           Decimal   @default(0) @db.Decimal(15, 2)
+  vatRate                  Decimal   @default(0) @db.Decimal(5, 2)
+  vatAmount                Decimal   @default(0) @db.Decimal(15, 2)
+  totalAmount              Decimal   @default(0) @db.Decimal(15, 2)
+  requiredDeposit          Decimal?  @db.Decimal(15, 2)
+  depositPercent           Decimal?  @db.Decimal(5, 2)
+  validUntil               DateTime? @db.Date
+  sentAt                   DateTime? @db.Timestamptz(3)
+  approvedAt               DateTime? @db.Timestamptz(3)
+  rejectedAt               DateTime? @db.Timestamptz(3)
+  rejectionReason          String?   @db.VarChar(255)
+  convertedOrderId         Int?
+  convertedAt              DateTime? @db.Timestamptz(3)
+  /// กันการแปลงซ้ำเมื่อผู้ใช้กดสองครั้งหรือเครือข่ายสะดุด
+  conversionIdempotencyKey String?   @unique @db.VarChar(64)
+  notes                    String?   @db.Text
+  internalNotes            String?   @db.Text
+  createdAt                DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt                DateTime? @db.Timestamptz(3)
+
+  company  Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer CtrCustomer           @relation(fields: [customerId], references: [id])
+  versions CtrQuotationVersion[]
+
+  @@unique([companyId, quotationNumber])
+  @@index([companyId, status])
+  @@index([customerId])
+  @@map("ctr_quotations")
+}
+
+/// ทุกเวอร์ชันเก็บ snapshot ครบ — ประวัติการต่อรองราคาจึงอ่านย้อนได้ทั้งหมด
+model CtrQuotationVersion {
+  id               Int       @id @default(autoincrement())
+  quotationId      Int
+  version          Int
+  status           String    @db.VarChar(32)
+  eventDate        DateTime? @db.Date
+  eventDescription String?   @db.Text
+  subtotal         Decimal   @db.Decimal(15, 2)
+  discountAmount   Decimal   @default(0) @db.Decimal(15, 2)
+  vatRate          Decimal   @default(0) @db.Decimal(5, 2)
+  vatAmount        Decimal   @default(0) @db.Decimal(15, 2)
+  totalAmount      Decimal   @db.Decimal(15, 2)
+  requiredDeposit  Decimal?  @db.Decimal(15, 2)
+  validUntil       DateTime? @db.Date
+  notes            String?   @db.Text
+  changeReason     String?   @db.VarChar(255) // ทำไมถึงออกเวอร์ชันใหม่
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+
+  quotation CtrQuotation       @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  items     CtrQuotationItem[]
+
+  @@unique([quotationId, version])
+  @@map("ctr_quotation_versions")
+}
+
+model CtrQuotationItem {
+  id                 Int     @id @default(autoincrement())
+  quotationVersionId Int
+  menuId             Int? // null = รายการที่พิมพ์เอง ไม่ได้อยู่ในเมนู
+  itemName           String  @db.VarChar(128)
+  description        String? @db.Text
+  quantity           Decimal @db.Decimal(10, 2)
+  unitLabel          String  @db.VarChar(32)
+  unitPrice          Decimal @db.Decimal(12, 2)
+  discountAmount     Decimal @default(0) @db.Decimal(12, 2)
+  lineTotal          Decimal @default(0) @db.Decimal(15, 2)
+  sortOrder          Int     @default(0)
+  notes              String? @db.VarChar(255)
+
+  version CtrQuotationVersion @relation(fields: [quotationVersionId], references: [id], onDelete: Cascade)
+  menu    CtrMenu?            @relation(fields: [menuId], references: [id])
+
+  @@index([quotationVersionId, sortOrder])
+  @@map("ctr_quotation_items")
+}
+
+model CtrOrder {
+  id                    Int       @id @default(autoincrement())
+  companyId             String    @db.Uuid
+  orderNumber           String    @db.VarChar(32) // OD-YYYYMM-####
+  customerId            Int
+  sourceQuotationId     Int?
+  /// ใบเสนอราคาจากโมดูลเอกสารขาย (/sales/quotations) ที่เปิดออเดอร์นี้ขึ้นมา
+  /// — ใบเสนอราคาของทั้งบริษัทออกจากที่เดียว ไม่ใช่มีระบบใบเสนอราคาแยกต่อธุรกิจ
+  salesDocumentId       String?   @db.Uuid
+  currentStatusId       Int
+  statusChangedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  /// วันที่ลูกค้าต้องการอาหาร — ไม่บังคับ เพราะออเดอร์จริงจากระบบเดิมส่วนใหญ่ไม่ได้กรอก
+  /// ช่องนี้ แต่ใช้ deliveryDate เป็นวันจริงของงานแทน ปฏิทินจึงต้องอ่านสองช่องนี้คู่กัน
+  eventDate             DateTime? @db.Date
+  /// วันที่ต้องส่งอาหารถึงลูกค้า
+  ///
+  /// แยกจาก eventDate เพราะไม่ใช่วันเดียวกันเสมอ — งานเลี้ยงตอนเช้ามักส่งตั้งแต่เย็น
+  /// วันก่อน ครัวจึงต้องวางแผนผลิตตามวันส่ง ไม่ใช่วันงาน
+  ///
+  /// ระบบเดิมมีคอลัมน์นี้ (orders.delivery_date) แต่ตอนย้ายข้อมูลรอบแรกยังไม่มีที่เก็บ
+  /// จึงตกหล่นไป — เติมกลับด้วย scripts/backfill-delivery-date.mjs
+  deliveryDate          DateTime? @db.Date
+  /// เวลาส่ง เก็บเป็น "HH:MM:SS" แบบเดียวกับ requiredByTime
+  deliveryTime          String?   @db.VarChar(8)
+  // เวลาที่ลูกค้าต้องการรับอาหาร เก็บเป็น "HH:MM:SS" ตามที่ระบบเดิมใช้ TIME
+  // ไม่ใช้ชนิดวันเวลาเพราะไม่มีวันที่กำกับ การแปลงกลับไปกลับมาจะทำให้เพี้ยนตามโซนเวลา
+  requiredByTime        String?   @db.VarChar(8)
+  eventDescription      String?   @db.Text
+  subtotal              Decimal   @db.Decimal(15, 2)
+  discountAmount        Decimal   @default(0) @db.Decimal(15, 2)
+  vatRate               Decimal   @default(0) @db.Decimal(5, 2)
+  vatAmount             Decimal   @default(0) @db.Decimal(15, 2)
+  totalAmount           Decimal   @db.Decimal(15, 2)
+  depositAmount         Decimal   @default(0) @db.Decimal(15, 2)
+  paidAmount            Decimal   @default(0) @db.Decimal(15, 2)
+  outstandingAmount     Decimal   @default(0) @db.Decimal(15, 2) // เดิมเป็น generated column
+  estimatedMaterialCost Decimal?  @db.Decimal(15, 2)
+  actualMaterialCost    Decimal   @default(0) @db.Decimal(15, 2)
+  estimatedProfit       Decimal   @default(0) @db.Decimal(15, 2) // เดิมเป็น generated column
+
+  // ---- ต้นทุนจริงหลังปิดงาน ----
+  // สี่คอลัมน์นี้กับ ctr_order_other_costs หายไปจาก migration ของระบบเดิม
+  // (โค้ดใช้แต่ไม่มีใน schema — ถูกเพิ่มนอกระบบ migration) จึงประกาศไว้ที่นี่ให้ครบ
+  transportCost      Decimal   @default(0) @db.Decimal(15, 2)
+  otherCosts         Decimal   @default(0) @db.Decimal(15, 2)
+  totalActualCost    Decimal   @default(0) @db.Decimal(15, 2)
+  actualNetProfit    Decimal   @default(0) @db.Decimal(15, 2)
+  /// ปิดงานแล้วเมื่อไหร่ — ใช้กันไม่ให้เบิกวัตถุดิบซ้ำรอบสอง
+  finalizedAt        DateTime? @db.Timestamptz(3)
+  cancelledAt        DateTime? @db.Timestamptz(3)
+  cancellationReason String?   @db.VarChar(255)
+  notes              String?   @db.Text
+  internalNotes      String?   @db.Text
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt          DateTime? @db.Timestamptz(3)
+
+  /// พนักงานที่เปิดออเดอร์นี้ — เหตุผลเดียวกับ VanBooking.createdById
+  createdById String? @db.Uuid
+
+  company       Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer      CtrCustomer               @relation(fields: [customerId], references: [id])
+  currentStatus CtrOrderStatus            @relation(fields: [currentStatusId], references: [id])
+  items         CtrOrderItem[]
+  statusHistory CtrOrderStatusHistory[]
+  materialUsage CtrOrderMaterialUsage[]
+  payments      CtrPayment[]
+  deliveries    CtrDelivery[]
+  wasteLogs     CtrWasteLog[]
+  otherCostRows CtrOrderOtherCost[]
+  batchLinks    CtrProductionBatchOrder[]
+  feedback      CtrCustomerFeedback?
+
+  @@unique([companyId, orderNumber])
+  @@index([companyId, currentStatusId])
+  @@index([eventDate])
+  @@index([customerId])
+  @@map("ctr_orders")
+}
+
+model CtrOrderItem {
+  id              Int       @id @default(autoincrement())
+  orderId         Int
+  menuId          Int?
+  recipeId        Int? // ล็อกเวอร์ชันสูตร ณ เวลาที่สั่ง
+  itemName        String    @db.VarChar(128)
+  description     String?   @db.Text
+  quantity        Decimal   @db.Decimal(10, 2)
+  unitLabel       String    @db.VarChar(32)
+  unitPrice       Decimal   @db.Decimal(12, 2)
+  discountAmount  Decimal   @default(0) @db.Decimal(12, 2)
+  lineTotal       Decimal   @default(0) @db.Decimal(15, 2)
+  prepCompletedAt DateTime? @db.Timestamptz(3)
+  cookCompletedAt DateTime? @db.Timestamptz(3)
+  qcPassedAt      DateTime? @db.Timestamptz(3)
+  sortOrder       Int       @default(0)
+  notes           String?   @db.VarChar(255)
+
+  order  CtrOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menu   CtrMenu?   @relation(fields: [menuId], references: [id])
+  recipe CtrRecipe? @relation(fields: [recipeId], references: [id])
+
+  @@index([orderId, sortOrder])
+  @@map("ctr_order_items")
+}
+
+model CtrOrderStatusHistory {
+  id           Int      @id @default(autoincrement())
+  orderId      Int
+  fromStatusId Int? // null = สถานะแรก
+  toStatusId   Int
+  changedBy    String?  @db.VarChar(150)
+  notes        String?  @db.VarChar(255)
+  metadata     Json? // ข้อมูลประกอบการเปลี่ยนสถานะที่ระบบเดิมแนบมา
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  order      CtrOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus CtrOrderStatus? @relation("CtrHistoryFrom", fields: [fromStatusId], references: [id])
+  toStatus   CtrOrderStatus  @relation("CtrHistoryTo", fields: [toStatusId], references: [id])
+
+  @@index([orderId, createdAt])
+  @@map("ctr_order_status_history")
+}
+
+/// ต้นทุนอื่นของออเดอร์ที่ไม่ใช่วัตถุดิบ — ค่าขนส่ง ค่าแรง บรรจุภัณฑ์ ฯลฯ
+/// บันทึกตอนปิดงาน แล้วนำไปคิดกำไรสุทธิที่แท้จริง
+model CtrOrderOtherCost {
+  id          Int       @id @default(autoincrement())
+  orderId     Int
+  /// transport · labor · packaging · utility · rental · other
+  costType    String    @db.VarChar(20)
+  description String?   @db.VarChar(255)
+  amount      Decimal   @db.Decimal(15, 2)
+  createdBy   String?   @db.VarChar(150)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3) // soft delete — ลบแล้วยังต้องตรวจย้อนได้
+
+  order CtrOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("ctr_order_other_costs")
+}
+
+/// การใช้วัตถุดิบจริงต่อออเดอร์ — บันทึกต้นทุน ณ เวลาที่ใช้เสมอ
+/// (หลักข้อ 1 ของระบบเดิม: ห้าม join ล็อตย้อนหลังเพื่อหาต้นทุน)
+model CtrOrderMaterialUsage {
+  id            Int      @id @default(autoincrement())
+  orderId       Int
+  orderItemId   Int?
+  lotId         Int
+  materialId    Int // เก็บซ้ำเพื่อให้ query วิเคราะห์เร็ว
+  quantityUsed  Decimal  @db.Decimal(12, 3)
+  unitCostAtUse Decimal  @db.Decimal(12, 4)
+  totalCost     Decimal  @default(0) @db.Decimal(15, 4) // เดิมเป็น generated column
+  notes         String?  @db.VarChar(255)
+  usedAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  order    CtrOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  lot      CtrInventoryLot @relation(fields: [lotId], references: [id])
+  material CtrMaterial     @relation(fields: [materialId], references: [id])
+
+  @@index([orderId])
+  @@index([materialId, usedAt])
+  @@map("ctr_order_materials_usage")
+}
+
+model CtrProductionBatch {
+  id            Int       @id @default(autoincrement())
+  companyId     String    @db.Uuid
+  batchCode     String    @db.VarChar(32) // PB-YYYYMMDD-##
+  scheduledDate DateTime  @db.Date
+  scheduledTime String?   @db.VarChar(8) // "HH:MM:SS" — เวลาเริ่มผลิตในวันนั้น
+  status        String    @default("planned") @db.VarChar(20) // planned · prepping · cooking · completed · cancelled
+  kitchenLead   String?   @db.VarChar(150)
+  startedAt     DateTime? @db.Timestamptz(3)
+  completedAt   DateTime? @db.Timestamptz(3)
+  notes         String?   @db.Text
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  company Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  orders  CtrProductionBatchOrder[]
+
+  @@unique([companyId, batchCode])
+  @@index([scheduledDate])
+  @@map("ctr_production_batches")
+}
+
+model CtrProductionBatchOrder {
+  batchId Int
+  orderId Int
+  addedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  batch CtrProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  order CtrOrder           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([batchId, orderId])
+  @@map("ctr_production_batch_orders")
+}
+
+model CtrPayment {
+  id                Int       @id @default(autoincrement())
+  companyId         String    @db.Uuid
+  paymentNumber     String    @db.VarChar(32) // PAY-YYYYMM-####
+  orderId           Int
+  paymentType       String    @db.VarChar(20) // deposit · partial · full · refund
+  amount            Decimal   @db.Decimal(15, 2)
+  paymentMethod     String    @db.VarChar(20) // cash · bank_transfer · promptpay · credit_card · other
+  referenceNumber   String?   @db.VarChar(64)
+  bankName          String?   @db.VarChar(64)
+  accountLast4      String?   @db.VarChar(4) // เลขบัญชี 4 ตัวท้ายไว้กระทบยอด
+  slipUrl           String?   @db.VarChar(512)
+  status            String    @default("pending") @db.VarChar(20) // pending · verified · rejected · refunded
+  paidAt            DateTime  @db.Timestamptz(3)
+  verifiedAt        DateTime? @db.Timestamptz(3)
+  /// ชื่อผู้ตรวจสอบ — เก็บเป็นข้อความเพราะผู้ใช้ของระบบเดิมกับระบบนี้คนละชุดกัน
+  verifiedBy        String?   @db.VarChar(150)
+  rejectionReason   String?   @db.VarChar(255)
+  refundedPaymentId Int?
+  notes             String?   @db.Text
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt         DateTime? @db.Timestamptz(3)
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   CtrOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, paymentNumber])
+  @@index([orderId])
+  @@index([paidAt])
+  @@map("ctr_payments")
+}
+
+model CtrDriver {
+  id            Int       @id @default(autoincrement())
+  companyId     String    @db.Uuid
+  driverCode    String    @db.VarChar(32)
+  fullName      String    @db.VarChar(128)
+  phone         String    @db.VarChar(32)
+  licenseNumber String?   @db.VarChar(32)
+  licenseExpiry DateTime? @db.Date
+  isActive      Boolean   @default(true)
+  notes         String?   @db.Text
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt     DateTime? @db.Timestamptz(3)
+
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  deliveries CtrDelivery[]
+
+  @@unique([companyId, driverCode])
+  @@map("ctr_drivers")
+}
+
+model CtrVehicle {
+  id             Int       @id @default(autoincrement())
+  companyId      String    @db.Uuid
+  vehicleCode    String    @db.VarChar(32)
+  plateNumber    String    @db.VarChar(16)
+  vehicleType    String    @db.VarChar(20) // motorcycle · car · van · truck · other
+  brand          String?   @db.VarChar(64)
+  model          String?   @db.VarChar(64)
+  capacityKg     Decimal?  @db.Decimal(8, 2)
+  isRefrigerated Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  notes          String?   @db.Text
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt      DateTime? @db.Timestamptz(3)
+
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  deliveries CtrDelivery[]
+
+  @@unique([companyId, vehicleCode])
+  @@map("ctr_vehicles")
+}
+
+model CtrDelivery {
+  id                    Int       @id @default(autoincrement())
+  companyId             String    @db.Uuid
+  deliveryNumber        String    @db.VarChar(32) // DLV-YYYYMMDD-####
+  orderId               Int
+  customerAddressId     Int?
+  recipientName         String    @db.VarChar(128)
+  recipientPhone        String    @db.VarChar(32)
+  deliveryAddress       String    @db.Text
+  latitude              Decimal?  @db.Decimal(10, 7)
+  longitude             Decimal?  @db.Decimal(10, 7)
+  deliveryDate          DateTime  @db.Date
+  // ช่วงเวลาที่นัดส่ง เก็บเป็น "HH:MM:SS" ตามที่ระบบเดิมใช้ TIME
+  timeWindowStart       String?   @db.VarChar(8)
+  timeWindowEnd         String?   @db.VarChar(8)
+  estimatedArrival      DateTime? @db.Timestamptz(3)
+  driverId              Int?
+  vehicleId             Int?
+  routeSequence         Int?
+  status                String    @default("pending") @db.VarChar(20) // pending · assigned · out_for_delivery · delivered · failed · cancelled
+  pickedUpAt            DateTime? @db.Timestamptz(3)
+  deliveredAt           DateTime? @db.Timestamptz(3)
+  failedAt              DateTime? @db.Timestamptz(3)
+  failureReason         String?   @db.VarChar(255)
+  photoFoodUrl          String?   @db.VarChar(512)
+  photoDeliveryUrl      String?   @db.VarChar(512)
+  recipientSignatureUrl String?   @db.VarChar(512)
+  totalItems            Int       @default(0)
+  deliveryFee           Decimal   @default(0) @db.Decimal(10, 2)
+  notes                 String?   @db.Text
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  company Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   CtrOrder            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  address CtrCustomerAddress? @relation(fields: [customerAddressId], references: [id])
+  driver  CtrDriver?          @relation(fields: [driverId], references: [id])
+  vehicle CtrVehicle?         @relation(fields: [vehicleId], references: [id])
+
+  @@unique([companyId, deliveryNumber])
+  @@index([deliveryDate, routeSequence])
+  @@index([orderId])
+  @@map("ctr_deliveries")
+}
+
+model CtrCustomerFeedback {
+  id             Int       @id @default(autoincrement())
+  companyId      String    @db.Uuid
+  orderId        Int       @unique
+  customerId     Int
+  foodRating     Int?
+  deliveryRating Int?
+  serviceRating  Int?
+  overallRating  Int?
+  comments       String?   @db.Text
+  wouldReorder   Boolean?
+  source         String?   @db.VarChar(20) // line · phone · email · in_person · web
+  isPublished    Boolean   @default(false)
+  respondedAt    DateTime? @db.Timestamptz(3)
+  response       String?   @db.Text
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  order   CtrOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, overallRating])
+  @@map("ctr_customer_feedback")
+}
+
+/// ออเดอร์ประจำ เช่น ทำบุญบ้านทุกเดือน — ระบบสร้างออเดอร์ล่วงหน้าให้อัตโนมัติ
+model CtrRecurringOrderTemplate {
+  id                  Int       @id @default(autoincrement())
+  companyId           String    @db.Uuid
+  templateCode        String    @db.VarChar(32)
+  customerId          Int
+  templateName        String    @db.VarChar(128)
+  recurrenceType      String    @db.VarChar(20) // weekly · monthly · yearly · custom
+  recurrenceConfig    Json
+  nextRunDate         DateTime? @db.Date
+  lastRunDate         DateTime? @db.Date
+  itemsTemplate       Json // [{menuId, quantity, notes}]
+  defaultEventTime    String?   @db.VarChar(8) // "HH:MM:SS" — เวลาที่ใช้เป็นค่าตั้งต้นของออเดอร์ที่สร้างอัตโนมัติ
+  deliveryAddressId   Int?
+  autoCreateDaysAhead Int       @default(7)
+  isActive            Boolean   @default(true)
+  notes               String?   @db.Text
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  deletedAt           DateTime? @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, templateCode])
+  @@index([nextRunDate])
+  @@map("ctr_recurring_order_templates")
+}
+
+/// ค่าตั้งค่าของโดเมนหม้อโปรดที่ระบบเดิมเก็บไว้ (ชื่อร้าน PromptPay เกณฑ์แจ้งเตือน ฯลฯ)
+model CtrSetting {
+  companyId    String   @db.Uuid
+  settingKey   String   @db.VarChar(64)
+  settingValue String?  @db.Text
+  valueType    String   @default("string") @db.VarChar(10) // string · number · boolean · json
+  category     String   @default("general") @db.VarChar(32)
+  description  String?  @db.VarChar(255)
+  isPublic     Boolean  @default(false)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, settingKey])
+  @@map("ctr_settings")
+}
+
+/// ผลวิเคราะห์ธุรกิจด้วย AI ครั้งล่าสุดของแต่ละมุมมอง (หน้า /insights)
+///
+/// ทำไมต้องเก็บ: การวิเคราะห์หนึ่งครั้งใช้เวลาหลายวินาทีและมีค่าเรียกโมเดล หน้าจึง
+/// ไม่เรียกเองตอนเปิด — เก็บผลครั้งล่าสุดไว้แล้วแสดงทันที ผู้ใช้กดปุ่มเมื่อต้องการ
+/// ผลใหม่เท่านั้น
+///
+/// `cacheKey` รวมทุกอย่างที่ทำให้ผลต่างกัน (มุมมอง · บริษัทที่เลือก · ช่วงเดือน ·
+/// สายธุรกิจ) ไว้เป็นข้อความเดียว จึง unique บนคอลัมน์เดียวได้โดยไม่ต้องทำ unique
+/// บนฟิลด์ Json ที่ Postgres เทียบไม่ตรงนัก
+///
+/// `inputDigest` คือ hash ของชุดตัวเลขที่ส่งเข้าโมเดล — หน้าจอเทียบกับตัวเลขปัจจุบัน
+/// แล้วบอกได้ว่า "ข้อมูลเปลี่ยนไปแล้วหลังจากวิเคราะห์ครั้งนี้" ซึ่งซื่อสัตย์กว่าการ
+/// แสดงผลเก่าเฉย ๆ เหมือนว่ายังใช้ได้อยู่
+model AiInsight {
+  id          String   @id @default(uuid()) @db.Uuid
+  cacheKey    String   @unique @db.VarChar(255)
+  /// null = วิเคราะห์ทั้งเครือ ไม่ใช่ "ไม่รู้ว่าบริษัทไหน"
+  companyId   String?  @db.Uuid
+  userId      String?  @db.Uuid
+  scope       String   @db.VarChar(32) // group | business | finance
+  params      Json
+  result      Json
+  model       String   @db.VarChar(64)
+  inputDigest String   @db.VarChar(64)
+  generatedAt DateTime @default(now()) @db.Timestamptz(3)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, scope])
+  @@index([generatedAt])
+  @@map("ai_insights")
+}
+
+/// เซลผู้ขาย — พนักงาน (internal) หรือคนนอกที่หาลูกค้ามาให้ (external)
+///
+/// พนักงานผูกกับ employeeId ค่าคอมเข้าสลิปเงินเดือนอัตโนมัติ · คนนอกจ่ายแยก
+/// (หัก ณ ที่จ่ายตาม withholdingPercent) แล้วบันทึกว่าจ่ายแล้วที่หน้าค่าคอมมิชชั่น
+model SalesAgent {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  type        String   @default("internal") @db.VarChar(10) // internal | external
+  employeeId  String?  @unique @db.Uuid
+  name        String   @db.VarChar(150)
+  phone       String?  @db.VarChar(50)
+  taxId       String?  @db.VarChar(20)
+  /// เรทเฉพาะตัว (% ของยอดก่อน VAT) — null = ใช้เรทมาตรฐานของบริษัทตามประเภท
+  /// เซลภายนอก: เรทของงานแบบ "ส่งงานให้บริษัทปิดเอง"
+  ratePercent Decimal? @db.Decimal(5, 2)
+  /// เซลภายนอก: เรทเฉพาะตัวของงานแบบ "เซลปิดราคามาเอง" — null = ใช้มาตรฐานของบริษัท
+  closedRatePercent Decimal? @db.Decimal(5, 2)
+  /// หัก ณ ที่จ่ายตอนจ่ายคนนอก (ค่านายหน้า ภ.ง.ด.3 = 3%) — พนักงานไม่ใช้ (รวมในเงินเดือน)
+  withholdingPercent Decimal? @db.Decimal(5, 2)
+  note        String?  @db.Text
+  isActive    Boolean  @default(true)
+
+  // ---- ข้อมูลเซลฟรีแลนซ์ (ลงทะเบียนเองผ่านลิงก์เชิญ) ----
+  email           String?  @db.VarChar(255)
+  lineId          String?  @db.VarChar(100)
+  address         String?  @db.Text
+  bankName        String?  @db.VarChar(100)
+  bankAccountNo   String?  @db.VarChar(30)
+  bankAccountName String?  @db.VarChar(150)
+  /// invite = ลงทะเบียนเองผ่านลิงก์ (ใช้งานได้เมื่อกรรมการลงนามสัญญาแล้ว) · null = ผู้ดูแลเพิ่มเอง
+  registeredVia   String?  @db.VarChar(20)
+  inviteId        String?  @db.Uuid
+
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee    Employee?         @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  documents   SalesDocument[]
+  commissions SalesCommission[]
+  filmEstimates FilmEstimate[]
+
+  @@index([companyId, isActive])
+  @@map("sales_agents")
+}
+
+/// ค่าคอมมิชชั่นที่ "ตัดจ่ายแล้ว" หนึ่งก้อนต่องานหนึ่งงาน
+///
+/// ค่าคอมที่ยังไม่ตัดจ่ายไม่มีแถว — คำนวณสดจากเอกสารที่ชำระครบ (lib/commission.js)
+/// chainRootId = ใบแรกสุดของสายแปลงเอกสาร (ใบเสนอราคา → ใบแจ้งหนี้ → ใบเสร็จ)
+/// ตั้ง unique ไว้กันจ่ายซ้ำเมื่อใบปลายทางเปลี่ยนจากใบแจ้งหนี้เป็นใบเสร็จทีหลัง
+model SalesCommission {
+  id                String    @id @default(uuid()) @db.Uuid
+  companyId         String    @db.Uuid
+  agentId           String    @db.Uuid
+  documentId        String    @db.Uuid
+  chainRootId       String    @unique @db.Uuid
+  baseAmount        Decimal   @db.Decimal(15, 2)
+  ratePercent       Decimal   @db.Decimal(5, 2)
+  amount            Decimal   @db.Decimal(15, 2)
+  /// แบบของงานเซลภายนอก ณ ตอนตัดจ่าย (referral | closed) — พนักงาน = null
+  commissionMode    String?   @db.VarChar(10)
+  withholdingAmount Decimal   @default(0) @db.Decimal(15, 2)
+  /// วันที่ลูกค้าชำระครบ — เดือนที่ค่าคอมเกิด
+  earnedAt          DateTime  @db.Timestamptz(3)
+  /// ค่าคอมของพนักงานที่เข้าสลิปเงินเดือนแล้ว — ลบสลิป/รอบทิ้ง ค่าคอมกลับไปค้างจ่ายเอง
+  payslipId         String?   @db.Uuid
+  /// จ่ายคนนอกแล้วเมื่อไร + อ้างอิงการโอน
+  paidAt            DateTime? @db.Timestamptz(3)
+  paidRef           String?   @db.VarChar(120)
+  /// ใบ 50 ทวิ ที่ออกให้เซลภายนอกสำหรับรายการนี้ (null = ยังไม่ออก)
+  whtCertificateId  String?   @db.Uuid
+  createdById       String?   @db.Uuid
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  company  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  agent    SalesAgent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  payslip  Payslip?      @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, earnedAt])
+  @@index([payslipId])
+  @@map("sales_commissions")
+}
+
+// ============================================================================
+// ฟิล์มดอทคอม — ติดฟิล์มกรองแสงอาคาร (ย้ายมาจาก FilmCal · ดู lib/film-pricing.js)
+// ============================================================================
+
+/// รุ่นฟิล์ม — ต้นทุนต่อ ตร.ฟ. = costPerRoll ÷ rollSqft (1 ม้วน 1.52 × 30 ม. = 490.83 ตร.ฟ.)
+model FilmProduct {
+  id                 String   @id @default(uuid()) @db.Uuid
+  companyId          String   @db.Uuid
+  name               String   @db.VarChar(100)
+  costPerRoll        Decimal  @db.Decimal(12, 2)
+  rollSqft           Decimal  @default(490.83) @db.Decimal(10, 2)
+  /// ราคาตลาดเฉลี่ย ฿/ตร.ฟ. ของฟิล์มเกรดเดียวกัน — ใช้เทียบตำแหน่งราคา
+  marketPricePerSqft Decimal? @db.Decimal(10, 2)
+  marketNote         String?  @db.VarChar(255)
+  isActive           Boolean  @default(true)
+  sortOrder          Int      @default(0)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  packages  FilmPackage[]
+  estimates FilmEstimate[]
+
+  @@unique([companyId, name])
+  @@map("film_products")
+}
+
+/// ตัวแปรต้นทุนและการตั้งราคา — เก็บเป็น JSON (คีย์ตาม FILM_SETTING_FIELDS)
+/// คีย์ที่ไม่มีใช้ค่าตั้งต้นในโค้ด ตัวแปรใหม่จึงไม่ต้อง migrate
+model FilmSettings {
+  companyId String   @id @db.Uuid
+  values    Json
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("film_settings")
+}
+
+/// แบรนด์คู่แข่งที่ขายเป็นแพ็กเกจราคาเหมา
+model FilmBrand {
+  id        String  @id @default(uuid()) @db.Uuid
+  companyId String  @db.Uuid
+  name      String  @db.VarChar(150)
+  note      String? @db.VarChar(255)
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  company  Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  packages FilmBrandPackage[]
+
+  @@unique([companyId, name])
+  @@map("film_brands")
+}
+
+model FilmBrandPackage {
+  id      String  @id @default(uuid()) @db.Uuid
+  brandId String  @db.Uuid
+  name    String  @db.VarChar(100)
+  price   Decimal @db.Decimal(12, 2)
+  maxSqft Decimal @db.Decimal(10, 2)
+
+  brand FilmBrand @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([brandId])
+  @@map("film_brand_packages")
+}
+
+/// แพ็กเกจราคาเหมาของเราเอง (คอนโด / ทาวน์โฮม / บ้านเดี่ยว ...)
+model FilmPackage {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  name      String   @db.VarChar(100)
+  maxSqft   Decimal  @db.Decimal(10, 2)
+  productId String?  @db.Uuid
+  price     Decimal  @db.Decimal(12, 2)
+  note      String?  @db.VarChar(255)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product FilmProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@map("film_packages")
+}
+
+/// ใบประเมินราคาจากเครื่องคำนวณ — ต้นทุนของงานติดฟิล์มหนึ่งงาน
+///
+/// documentId = ใบเสนอราคาที่ออกจากใบประเมินนี้ รายได้นับจากเอกสารขาย (lib/revenue.js)
+/// ส่วนต้นทุนนับจาก netCost ของที่นี่ (lib/business/summary.js) — สองอย่างนี้รวมกัน
+/// เป็นกำไรของธุรกิจฟิล์มบนหน้าแรก
+model FilmEstimate {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @db.Uuid
+  documentId     String?  @db.Uuid
+  productId      String?  @db.Uuid
+  productName    String   @db.VarChar(100)
+  salesAgentId   String?  @db.Uuid
+  customerName   String   @db.VarChar(255)
+  projectType    String   @default("condo") @db.VarChar(20) // condo | house | office | other
+  sqft           Decimal  @db.Decimal(10, 2)
+  removalSqft    Decimal  @default(0) @db.Decimal(10, 2)
+  scaffoldSqft   Decimal  @default(0) @db.Decimal(10, 2)
+  transport      Decimal  @default(0) @db.Decimal(10, 2)
+  netCost        Decimal  @db.Decimal(15, 2)
+  suggestedPrice Decimal  @db.Decimal(15, 2)
+  offeredPrice   Decimal  @db.Decimal(15, 2)
+  commissionPercent Decimal @default(0) @db.Decimal(5, 2)
+  /// ผลคำนวณทั้งก้อน (breakdown + ตัวแปรที่ใช้ ณ ตอนนั้น) — ตั้งค่าเปลี่ยนทีหลังใบเดิมไม่เปลี่ยน
+  breakdown      Json
+  note           String?  @db.Text
+  createdById    String   @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  document   SalesDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  product    FilmProduct?   @relation(fields: [productId], references: [id], onDelete: SetNull)
+  salesAgent SalesAgent?    @relation(fields: [salesAgentId], references: [id], onDelete: SetNull)
+  jobs       FilmJob[]
+
+  @@index([companyId, createdAt])
+  @@index([documentId])
+  @@map("film_estimates")
+}
+
+/// ใบงานติดตั้งฟิล์ม — เปิดจากใบเสนอราคา/ใบแจ้งหนี้ (ผูกผ่าน sales_document_job_links jobType 'film_job')
+///
+/// ลูกค้า (แท็บลูกค้า) และงานรับประกัน (แท็บ Warranty) ดึงจากตารางนี้ ไม่มีตารางลูกค้าแยก
+/// — ลูกค้าคนเดิมจับคู่ด้วยเบอร์โทร (ไม่มีเบอร์ใช้ชื่อ)
+model FilmJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @db.Uuid
+  jobNumber      String    @db.VarChar(30) // FJ-2569-0001
+  /// scheduled = นัดแล้ว · in_progress = กำลังติดตั้ง · completed = ติดตั้งเสร็จ · cancelled
+  status         String    @default("scheduled") @db.VarChar(20)
+
+  customerName   String    @db.VarChar(255)
+  customerPhone  String?   @db.VarChar(50)
+  contactPerson  String?   @db.VarChar(150)
+  customerEmail  String?   @db.VarChar(255)
+  customerAddress String?  @db.Text
+
+  /// สถานที่ติดตั้ง — ชื่อโครงการ/อาคาร ห้อง ชั้น และที่อยู่ (อาจไม่ใช่ที่อยู่บนใบกำกับภาษี)
+  siteName       String?   @db.VarChar(200)
+  installAddress String?   @db.Text
+  mapUrl         String?   @db.VarChar(500)
+  projectType    String    @default("condo") @db.VarChar(20)
+
+  /// รายการฟิล์มที่ติด [{ productId, productName, sqft, location }]
+  films          Json
+  totalSqft      Decimal   @default(0) @db.Decimal(10, 2)
+  removalOldFilm Boolean   @default(false)
+  needsScaffold  Boolean   @default(false)
+
+  scheduledAt    DateTime  @db.Timestamptz(3)
+  /// คาดว่าเสร็จเมื่อไร — งานใหญ่กินหลายวัน ปฏิทินแสดงทุกวันในช่วงนี้
+  scheduledEndAt DateTime? @db.Timestamptz(3)
+  startedAt      DateTime? @db.Timestamptz(3)
+  completedAt    DateTime? @db.Timestamptz(3)
+
+  installerName  String?   @db.VarChar(150)
+  installerPhone String?   @db.VarChar(50)
+  teamSize       Int?
+
+  /// มูลค่างาน (ก่อน VAT) จากเอกสารที่ผูก — ใช้สรุปบนหน้าจอ รายได้จริงนับจากเอกสารขาย
+  amount         Decimal   @default(0) @db.Decimal(15, 2)
+  warrantyYears  Int       @default(5)
+  /// คำนวณตอนปิดงาน = วันติดตั้งเสร็จ + warrantyYears
+  warrantyUntil  DateTime? @db.Date
+  estimateId     String?   @db.Uuid
+
+  note           String?   @db.Text
+  completionNote String?   @db.Text
+  cancelReason   String?   @db.Text
+
+  createdById    String    @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+
+  company  Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  estimate FilmEstimate?       @relation(fields: [estimateId], references: [id], onDelete: SetNull)
+  claims   FilmWarrantyClaim[]
+
+  @@unique([companyId, jobNumber])
+  @@index([companyId, scheduledAt])
+  @@index([companyId, status])
+  @@index([customerPhone])
+  @@map("film_jobs")
+}
+
+/// เคลมรับประกัน / งานบริการหลังติดตั้ง ของงานที่ติดตั้งเสร็จแล้ว
+model FilmWarrantyClaim {
+  id              String    @id @default(uuid()) @db.Uuid
+  jobId           String    @db.Uuid
+  companyId       String    @db.Uuid
+  reportedAt      DateTime  @default(now()) @db.Timestamptz(3)
+  issue           String    @db.Text
+  /// open = รับเรื่อง · scheduled = นัดเข้าแก้ · resolved = แก้เสร็จ · rejected = ไม่อยู่ในเงื่อนไข
+  status          String    @default("open") @db.VarChar(20)
+  /// อยู่ในเงื่อนไขรับประกันไหม (หมดประกัน/ลูกค้าทำเสียหาย = คิดเงิน)
+  isCovered       Boolean   @default(true)
+  scheduledAt     DateTime? @db.Timestamptz(3)
+  technicianName  String?   @db.VarChar(150)
+  technicianPhone String?   @db.VarChar(50)
+  resolution      String?   @db.Text
+  resolvedAt      DateTime? @db.Timestamptz(3)
+  createdById     String    @db.Uuid
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  job FilmJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@index([companyId, status])
+  @@map("film_warranty_claims")
+}
+
+/// แบบสัญญาของแต่ละธุรกิจ — ชนิดสัญญา (kind) ประกาศไว้ในโค้ดที่ lib/contract-kinds.js
+/// ไม่มีแถว = ใช้ข้อความตั้งต้นในโค้ด · แก้ที่เมนูจัดการ → สัญญา
+model ContractTemplate {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  kind        String   @db.VarChar(40)
+  title       String   @db.VarChar(255)
+  /// ข้อความสัญญา — "## " = หัวข้อ · "- " = ข้อย่อย · {{ตัวแปร}} เติมจากใบงาน
+  body        String   @db.Text
+  updatedById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, kind])
+  @@map("contract_templates")
+}
+
+/// สัญญา/เอกสารที่ให้เซ็นของงานหนึ่งงาน (เช่น สัญญาช่างรับงานติดตั้ง · ใบส่งมอบงานให้ลูกค้าเซ็น)
+///
+/// title/body/vars ถูกตรึงไว้ตอนสร้าง — แก้แบบสัญญาทีหลัง ฉบับที่ส่งให้เซ็นแล้วไม่เปลี่ยน
+/// เซ็นได้สองทาง: บนเครื่องของพนักงานหน้างาน (onsite) หรือเปิดลิงก์ (link — เก็บแค่ sha256)
+model JobContract {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @db.Uuid
+  kind            String    @db.VarChar(40)
+  jobType         String    @db.VarChar(30)
+  jobId           String    @db.VarChar(64)
+  title           String    @db.VarChar(255)
+  body            String    @db.Text
+  /// ค่าที่เติมลงสัญญา ณ ตอนสร้าง (ชื่อลูกค้า สถานที่ ฟิล์ม ช่าง ...)
+  vars            Json
+  /// pending = รอเซ็น · signed = เซ็นแล้ว · void = ยกเลิก (ออกฉบับใหม่แทน)
+  status          String    @default("pending") @db.VarChar(20)
+  signerRole      String    @db.VarChar(20) // installer | customer
+  signerName      String?   @db.VarChar(150)
+  signerPhone     String?   @db.VarChar(50)
+  signature       String?   @db.Text
+  signerNote      String?   @db.Text
+  signedAt        DateTime? @db.Timestamptz(3)
+  signedVia       String?   @db.VarChar(10) // onsite | link
+  signedIp        String?   @db.VarChar(64)
+  signedUserAgent String?   @db.VarChar(255)
+  witnessedById   String?   @db.Uuid
+
+  // ---- ลายเซ็นฝั่งบริษัท (กรรมการผู้มีอำนาจลงนาม) ----
+  counterSignerName  String?   @db.VarChar(150)
+  counterSignerTitle String?   @db.VarChar(100)
+  counterSignature   String?   @db.Text
+  counterSignedAt    DateTime? @db.Timestamptz(3)
+  counterSignedById  String?   @db.Uuid
+
+  tokenHash       String?   @unique @db.VarChar(64)
+  tokenExpiresAt  DateTime? @db.Timestamptz(3)
+  createdById     String    @db.Uuid
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([jobType, jobId])
+  @@index([companyId, kind, status])
+  @@map("job_contracts")
+}
+
+/// ลิงก์เชิญให้คนนอกลงทะเบียนเป็นเซลฟรีแลนซ์ (กรอกข้อมูล + เซ็นสัญญาเอง)
+/// เก็บแค่ sha256 ของ token · ใช้ได้ตามจำนวนครั้ง/วันหมดอายุ · ยกเลิกได้
+model SalesAgentInvite {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  tokenHash   String    @unique @db.VarChar(64)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  maxUses     Int       @default(1)
+  usedCount   Int       @default(0)
+  /// ผู้สมัครเซ็นแล้ว บริษัทลงนามให้ทันทีด้วยลายเซ็นผู้มีอำนาจในข้อมูลบริษัท (เซลเปิดใช้งานเลย)
+  /// ปิด = รอกรรมการตรวจแล้วลงนามเองที่แถบเซลภายนอก · บริษัทที่ยังไม่มีลายเซ็นในระบบ = รอเสมอ
+  autoCountersign Boolean @default(true)
+  note        String?   @db.VarChar(255)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  createdById String    @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+  @@map("sales_agent_invites")
+}
+
+/// หนังสือรับรองการหักภาษี ณ ที่จ่าย (50 ทวิ) ที่ระบบออก — พิมพ์ลงฟอร์มทางการของกรมสรรพากร
+///
+/// direction:
+///   issued         = บริษัทเราเป็นผู้จ่าย/ผู้หัก (ค่าคอมเซลภายนอก · เบิกจ่าย · เงินทดรอง) — มีเล่มที่/เลขที่ของเรา
+///   customer_draft = ร่างให้ลูกค้า (ลูกค้าเป็นผู้หัก เราเป็นผู้ถูกหัก) ลูกค้าลงนาม/ประทับตราเอง — ไม่มีเลขของเรา
+///
+/// ข้อมูลผู้จ่าย/ผู้รับตรึงไว้ตอนออก (snapshot) — แก้ที่อยู่ทีหลังใบเดิมไม่เปลี่ยน
+model WhtCertificate {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  direction     String    @default("issued") @db.VarChar(20)
+  /// เล่มที่ = ปี พ.ศ. · เลขที่ = ลำดับในปี (เฉพาะ issued)
+  bookNo        String?   @db.VarChar(20)
+  runNo         Int?
+  issueDate     DateTime  @db.Date
+
+  payerName     String    @db.VarChar(255)
+  payerTaxId    String?   @db.VarChar(13)
+  payerAddress  String?   @db.Text
+  payeeName     String    @db.VarChar(255)
+  payeeTaxId    String?   @db.VarChar(13)
+  payeeAddress  String?   @db.Text
+
+  /// แบบที่ยื่น: pnd1a | pnd1a_special | pnd2 | pnd3 | pnd2a | pnd3a | pnd53
+  formType      String    @db.VarChar(20)
+  /// ลำดับที่ในแบบ ภ.ง.ด. (ให้สอบยันกับแบบยื่นได้)
+  formSeq       Int?
+  /// [{ category, note, payDate, amount, tax }] — category ตามแถวในฟอร์ม เช่น '40(2)', '5', '6'
+  lines         Json
+  totalAmount   Decimal   @db.Decimal(15, 2)
+  totalTax      Decimal   @db.Decimal(15, 2)
+  /// withhold = หัก ณ ที่จ่าย · always = ออกให้ตลอดไป · once = ออกให้ครั้งเดียว · other
+  payCondition  String    @default("withhold") @db.VarChar(20)
+  payConditionNote String? @db.VarChar(100)
+
+  /// ที่มาของรายการ — commission (แถว sales_commissions) · expense_item · advance_item · sales_document · manual
+  sourceType    String    @db.VarChar(30)
+  sourceId      String?   @db.VarChar(64)
+  /// ใบเดียวครอบหลายรายการได้ (ค่าคอมหลายงานที่จ่ายรอบเดียวกัน) — id ทั้งหมดของที่มา
+  sourceIds     Json?
+
+  /// issued | void
+  status        String    @default("issued") @db.VarChar(20)
+  voidReason    String?   @db.Text
+  createdById   String    @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, bookNo, runNo])
+  @@index([companyId, issueDate])
+  @@index([sourceType, sourceId])
+  @@map("wht_certificates")
+}
+
+/// AI คอนเทนต์ TikTok — โปรไฟล์ธุรกิจหนึ่งชุด (บริษัทหนึ่งมีได้หลายชุด เช่น แยกตามสายธุรกิจ)
+/// รายงานประจำวันสร้างจากโปรไฟล์ที่เปิด autoDaily (ดู lib/content-ai.js · /api/cron/tiktok-content)
+model ContentProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @db.Uuid
+  /// สายธุรกิจที่โปรไฟล์นี้พูดถึง (van · catering · film …) — null = ทั้งบริษัท
+  businessLine String?  @db.VarChar(20)
+  /// สายธุรกิจที่พิมพ์เอง (ไม่มีในระบบ) — ใช้เมื่อ businessLine ว่าง
+  businessLineName String? @db.VarChar(100)
+  businessName String   @db.VarChar(200)
+  businessType String?  @db.VarChar(200)
+  products     String?  @db.Text
+  usp          String?  @db.Text
+  /// { ageRange, gender, location, interests, painPoints }
+  audience     Json
+  /// ประเภทคอนเทนต์ที่ต้องการ (คีย์ตาม CONTENT_TYPES ใน lib/content-ai-shared.js)
+  contentTypes Json
+  /// ประเภทคอนเทนต์ที่ผู้ใช้เพิ่มเอง [{ key, label, hint }] — เลือก/ไม่เลือกได้เหมือนประเภทตั้งต้น (อยู่ใน contentTypes เมื่อเลือก)
+  customContentTypes Json?
+  tone         String?  @db.VarChar(200)
+  ideasPerDay  Int      @default(5)
+  bannedWords  String?  @db.VarChar(500)
+  /// สร้างรายงานอัตโนมัติทุกวัน (ตามรอบ cron)
+  autoDaily    Boolean  @default(true)
+  /// ส่งรายงานเข้า Telegram ของหัวข้อนี้เอง (บอท + กลุ่มที่เจ้าของหัวข้อตั้ง) — ไม่ผ่านระบบแจ้งเตือนส่วนกลาง
+  telegramEnabled  Boolean @default(false)
+  /// token บอท เข้ารหัส AES-256-GCM (lib/crypto.js) — ไม่ส่งออกไปหน้าจอเป็นค่าเต็ม
+  telegramBotToken String? @db.VarChar(500)
+  telegramChatId   String? @db.VarChar(50)
+  isActive     Boolean  @default(true)
+  createdById  String   @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  reports ContentReport[]
+
+  @@index([companyId])
+  @@map("content_profiles")
+}
+
+/// รายงานคอนเทนต์หนึ่งครั้ง — เทรนด์ที่ Gemini ค้นจาก Google Search + แผนคอนเทนต์ (JSON)
+model ContentReport {
+  id          String   @id @default(uuid()) @db.Uuid
+  profileId   String   @db.Uuid
+  companyId   String   @db.Uuid
+  /// queued (รอคิว) | running | done | error — งานทั้งหมดผ่านคิวเดียว ทำทีละงาน (lib/content-queue.js)
+  status      String   @default("queued") @db.VarChar(20)
+  /// ลำดับความสำคัญในคิว — กดสร้างเอง (1) มาก่อนรอบอัตโนมัติ (0)
+  priority    Int      @default(0)
+  /// จำนวนครั้งที่หยิบไปทำ — ค้างเกินเวลาแล้วคืนเข้าคิวได้ 1 ครั้ง
+  attempts    Int      @default(0)
+  startedAt   DateTime? @db.Timestamptz(3)
+  /// manual = กดสร้างเอง · cron = รอบอัตโนมัติ
+  trigger     String   @default("manual") @db.VarChar(10)
+  trendsRaw   String?  @db.Text
+  /// [{ title, uri }] แหล่งที่ Gemini ค้นเจอ
+  sources     Json?
+  /// { trend_summary, trends[], ideas[], tip_of_day }
+  plan        Json?
+  /// ข้อมูลโปรไฟล์ ณ ตอนสร้าง — แก้โปรไฟล์ทีหลังรายงานเดิมยังอ่านเข้าใจ
+  profileSnapshot Json?
+  model       String?  @db.VarChar(60)
+  error       String?  @db.Text
+  sentAt      DateTime? @db.Timestamptz(3)
+  /// ส่งเข้า Telegram ไม่สำเร็จ (ตัวรายงานยังสำเร็จ)
+  sendError   String?  @db.VarChar(500)
+  /// ลิงก์แชร์สาธารณะ (/ct/<token>) — ค้นด้วย sha256 · เก็บ token เข้ารหัสไว้ให้คัดลอกลิงก์เดิมซ้ำได้
+  shareEnabled   Boolean @default(false)
+  shareTokenHash String? @unique @db.VarChar(64)
+  shareToken     String? @db.VarChar(300)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  finishedAt  DateTime? @db.Timestamptz(3)
+  /// มีคนเปิดดูเนื้อหาเต็มแล้ว — ยังไม่เปิด = นับเป็นเลขแจ้งเตือน "คอนเทนต์ใหม่" ที่หน้ารวมหัวข้อ
+  seenAt      DateTime? @db.Timestamptz(3)
+
+  profile ContentProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@index([companyId, createdAt])
+  @@index([status, priority, createdAt])
+  @@map("content_reports")
+}

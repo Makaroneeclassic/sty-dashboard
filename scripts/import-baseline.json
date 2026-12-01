@@ -1,0 +1,28 @@
+{
+  "recordedAt": "2026-09-01T06:38:04.358Z",
+  "counts": {
+    "van_customers": 1,
+    "van_bookings": 1,
+    "van_trips": 1,
+    "van_maintenance": 0,
+    "van_categories": 9,
+    "van_cars": 5,
+    "van_drivers": 2,
+    "ctr_customers": 0,
+    "ctr_customer_addresses": 0,
+    "ctr_suppliers": 2,
+    "ctr_material_categories": 9,
+    "ctr_materials": 95,
+    "ctr_inventory_lots": 0,
+    "ctr_stock_movements": 0,
+    "ctr_order_statuses": 9,
+    "ctr_quotations": 0,
+    "ctr_quotation_items": 0,
+    "ctr_orders": 0,
+    "ctr_order_items": 0,
+    "ctr_order_status_history": 0,
+    "ctr_order_materials_usage": 0,
+    "ctr_payments": 0,
+    "ctr_waste_logs": 0
+  }
+}

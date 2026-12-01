@@ -1,0 +1,1156 @@
+@import 'tailwindcss';
+
+/* =============================================================================
+   Clean Corporate — design tokens
+   -----------------------------------------------------------------------------
+   Built for office staff who live in this system all day: white cards on a cool
+   grey page, one navy-blue accent, and type sized for dense tables rather than
+   marketing pages. Colour is used to mean something (status, leave type), never
+   for decoration, so a row's state is readable at a glance from across a desk.
+   ========================================================================== */
+
+@theme {
+  --color-page: #f1f5f9;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+
+  --color-ink: #0f172a;
+  --color-ink-soft: #475569;
+  --color-ink-muted: #94a3b8;
+
+  --color-brand: #1d4ed8;
+  --color-brand-strong: #1e40af;
+  --color-brand-soft: #eff6ff;
+  --color-brand-ring: #bfdbfe;
+
+  --color-ok: #16a34a;
+  --color-ok-soft: #f0fdf4;
+  --color-warn: #ea580c;
+  --color-warn-soft: #fff7ed;
+  --color-danger: #dc2626;
+  --color-danger-soft: #fef2f2;
+  --color-info: #0891b2;
+  --color-info-soft: #ecfeff;
+  --color-violet: #7c3aed;
+  --color-violet-soft: #f5f3ff;
+
+  --font-sans: 'Noto Sans Thai', 'IBM Plex Sans Thai', 'Segoe UI', system-ui, sans-serif;
+
+  --radius-card: 0.75rem;
+
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  --shadow-pop: 0 10px 30px -12px rgb(15 23 42 / 0.25);
+}
+
+/* Dark mode: same semantics, inverted surfaces. Office systems get used at
+   night during closing week, and a white sheet at 22:00 is punishing. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --color-page: #0b1120;
+    --color-surface: #111c33;
+    --color-surface-muted: #16223c;
+    --color-line: #1e2f4d;
+    --color-line-strong: #2b4066;
+
+    --color-ink: #e8eefb;
+    --color-ink-soft: #a3b3cc;
+    --color-ink-muted: #6b7d99;
+
+    --color-brand: #60a5fa;
+    --color-brand-strong: #93c5fd;
+    --color-brand-soft: #16264a;
+    --color-brand-ring: #1e3a6b;
+
+    --color-ok-soft: #0f2a1c;
+    --color-warn-soft: #2c1a0d;
+    --color-danger-soft: #2c1114;
+    --color-info-soft: #0b2831;
+    --color-violet-soft: #1e1636;
+  }
+}
+
+:root[data-theme='dark'] {
+  --color-page: #0b1120;
+  --color-surface: #111c33;
+  --color-surface-muted: #16223c;
+  --color-line: #1e2f4d;
+  --color-line-strong: #2b4066;
+  --color-ink: #e8eefb;
+  --color-ink-soft: #a3b3cc;
+  --color-ink-muted: #6b7d99;
+  --color-brand: #60a5fa;
+  --color-brand-strong: #93c5fd;
+  --color-brand-soft: #16264a;
+  --color-brand-ring: #1e3a6b;
+  --color-ok-soft: #0f2a1c;
+  --color-warn-soft: #2c1a0d;
+  --color-danger-soft: #2c1114;
+  --color-info-soft: #0b2831;
+  --color-violet-soft: #1e1636;
+}
+
+* {
+  border-color: var(--color-line);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Thai has no ascender-free digits; tabular figures keep money and day counts
+   from jittering as a table re-renders. */
+.tnum,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--color-brand-ring);
+  color: var(--color-ink);
+}
+
+/* ---------- Scrollbars: thin, so dense tables keep their width ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+/* =============================================================================
+   Components
+   ========================================================================== */
+
+@layer components {
+  /* ---- Surfaces ---- */
+  .card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .card-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    letter-spacing: -0.01em;
+  }
+
+  .card-body {
+    padding: 1.25rem;
+  }
+
+  /* ---- Buttons ---- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.375rem;
+    padding: 0 0.875rem;
+    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  .btn-primary {
+    background: var(--color-brand);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--color-brand-strong);
+  }
+
+  .btn-secondary {
+    background: var(--color-surface);
+    border-color: var(--color-line-strong);
+    color: var(--color-ink);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--color-surface-muted);
+  }
+
+  .btn-ghost {
+    background: transparent;
+    color: var(--color-ink-soft);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--color-surface-muted);
+    color: var(--color-ink);
+  }
+
+  .btn-danger {
+    background: var(--color-danger);
+    color: #fff;
+  }
+  .btn-danger:hover:not(:disabled) {
+    filter: brightness(0.92);
+  }
+
+  .btn-sm {
+    height: 2rem;
+    padding: 0 0.625rem;
+    font-size: 0.8125rem;
+  }
+
+  /* ---- Form controls ---- */
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  .label {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-ink-soft);
+  }
+
+  .hint {
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+  }
+
+  .input,
+  .select,
+  .textarea {
+    width: 100%;
+    background: var(--color-surface);
+    border: 1px solid var(--color-line-strong);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    color: var(--color-ink);
+    font-family: inherit;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .input:focus,
+  .select:focus,
+  .textarea:focus {
+    outline: none;
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px var(--color-brand-ring);
+  }
+  .input::placeholder,
+  .textarea::placeholder {
+    color: var(--color-ink-muted);
+  }
+  .input:disabled,
+  .select:disabled {
+    background: var(--color-surface-muted);
+    color: var(--color-ink-muted);
+  }
+  .textarea {
+    min-height: 5.5rem;
+    resize: vertical;
+  }
+  .select {
+    appearance: none;
+    padding-right: 2rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+  }
+
+  /* ---- Tables: the workhorse of this UI ---- */
+  .table-wrap {
+    overflow-x: auto;
+  }
+
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+  .table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-surface-muted);
+    text-align: start;
+    font-weight: 600;
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+    color: var(--color-ink-soft);
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  .table tbody td {
+    padding: 0.6875rem 0.875rem;
+    border-bottom: 1px solid var(--color-line);
+    vertical-align: middle;
+  }
+  .table tbody tr:hover td {
+    background: var(--color-surface-muted);
+  }
+  .table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .table .num {
+    text-align: end;
+  }
+
+  /* ---- Badges ---- */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3125rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .badge-neutral {
+    background: var(--color-surface-muted);
+    color: var(--color-ink-soft);
+    border: 1px solid var(--color-line);
+  }
+  .badge-ok {
+    background: var(--color-ok-soft);
+    color: var(--color-ok);
+  }
+  .badge-warn {
+    background: var(--color-warn-soft);
+    color: var(--color-warn);
+  }
+  .badge-danger {
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+  }
+  .badge-info {
+    background: var(--color-info-soft);
+    color: var(--color-info);
+  }
+  .badge-brand {
+    background: var(--color-brand-soft);
+    color: var(--color-brand);
+  }
+  .badge-violet {
+    background: var(--color-violet-soft);
+    color: var(--color-violet);
+  }
+
+  /* ---- Sidebar navigation ---- */
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-ink-soft);
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .nav-item:hover {
+    background: var(--color-surface-muted);
+    color: var(--color-ink);
+  }
+  .nav-item[data-active='true'] {
+    background: var(--color-brand-soft);
+    color: var(--color-brand);
+    font-weight: 600;
+  }
+  .nav-item[data-active='true']::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: -0.75rem;
+    top: 0.375rem;
+    bottom: 0.375rem;
+    width: 3px;
+    border-radius: 999px;
+    background: var(--color-brand);
+  }
+
+  .nav-section {
+    padding: 0.75rem 0.75rem 0.375rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-ink-muted);
+  }
+
+  /* ---- Stat tile ---- */
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 1rem 1.125rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+  .stat-label {
+    font-size: 0.8125rem;
+    color: var(--color-ink-soft);
+  }
+  .stat-value {
+    font-size: 1.625rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .stat-sub {
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+  }
+
+  /* ---- Calendar ---- */
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--color-line);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    overflow: hidden;
+  }
+  .cal-head {
+    background: var(--color-surface-muted);
+    padding: 0.5rem 0.25rem;
+    text-align: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-ink-soft);
+  }
+  .cal-cell {
+    background: var(--color-surface);
+    min-height: 6.25rem;
+    padding: 0.375rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1875rem;
+  }
+  .cal-cell[data-outside='true'] {
+    background: var(--color-surface-muted);
+  }
+  .cal-cell[data-holiday='true'] {
+    background: var(--color-danger-soft);
+  }
+  .cal-cell[data-weekend='true'][data-outside='false'][data-holiday='false'] {
+    background: var(--color-surface-muted);
+  }
+  .cal-date {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-ink-soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .cal-cell[data-today='true'] .cal-date {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.375rem;
+    height: 1.375rem;
+    border-radius: 999px;
+    background: var(--color-brand);
+    color: #fff;
+  }
+  .cal-chip {
+    display: block;
+    font-size: 0.6875rem;
+    line-height: 1.35;
+    padding: 0.125rem 0.375rem;
+    border-radius: 0.25rem;
+    border-inline-start: 3px solid currentColor;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ---- Misc ---- */
+  .divider {
+    height: 1px;
+    background: var(--color-line);
+  }
+
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 3rem 1rem;
+    color: var(--color-ink-muted);
+    font-size: 0.875rem;
+    text-align: center;
+  }
+
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--color-surface-muted) 25%,
+      var(--color-line) 37%,
+      var(--color-surface-muted) 63%
+    );
+    background-size: 400% 100%;
+    animation: shimmer 1.4s ease infinite;
+    border-radius: 0.375rem;
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+/* =============================================================================
+   เอกสารขาย — ใบเสนอราคา / ใบเสร็จ / ใบกำกับภาษี
+   -----------------------------------------------------------------------------
+   ออกแบบเป็นกระดาษ A4 จริง ใช้ทั้งบนหน้าจอและตอนสั่งพิมพ์เป็น PDF
+   สีของเอกสารตรึงเป็นหมึกดำบนกระดาษขาวเสมอ ไม่ตามธีมมืด — เอกสารทางบัญชี
+   ที่พิมพ์ออกมาต้องหน้าตาเหมือนกันทุกเครื่อง
+   ========================================================================== */
+
+.doc-sheet {
+  --paper: #ffffff;
+  --paper-ink: #111827;
+  --paper-soft: #4b5563;
+  --paper-line: #d1d5db;
+  --paper-band: #f3f4f6;
+
+  width: 210mm;
+  max-width: 100%;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 14mm 14mm 12mm;
+  background: var(--paper);
+  color: var(--paper-ink);
+  font-size: 10.5pt;
+  line-height: 1.5;
+  box-shadow: 0 2px 16px rgb(15 23 42 / 0.12);
+  box-sizing: border-box;
+
+  /* ข้อความยาวไม่มีช่องว่าง (อีเมล เลขบัญชี ชื่อสินค้าติดกันยาว ๆ) ต้องตัดบรรทัดได้
+     ไม่งั้นมันจะดันกระดาษให้กว้างเกินหน้า A4 แล้วส่วนที่เลยขอบหายไปตอนบันทึกเป็น PDF */
+  overflow-wrap: anywhere;
+}
+
+.doc-sheet .num {
+  text-align: end;
+}
+
+.doc-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10mm;
+  padding-bottom: 5mm;
+  border-bottom: 2px solid var(--paper-ink);
+}
+
+.doc-issuer h1 {
+  margin: 0 0 1mm;
+  font-size: 14pt;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.doc-issuer-en {
+  font-size: 9pt;
+  color: var(--paper-soft);
+}
+.doc-issuer p {
+  margin: 0;
+  font-size: 9pt;
+  color: var(--paper-soft);
+}
+
+.doc-title {
+  text-align: end;
+  flex-shrink: 0;
+  min-width: 62mm;
+}
+.doc-title h2 {
+  margin: 0;
+  font-size: 17pt;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.doc-title-en {
+  margin: 0 0 2mm;
+  font-size: 9pt;
+  color: var(--paper-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.doc-title dl {
+  margin: 0;
+  display: grid;
+  gap: 0.5mm;
+}
+.doc-title dl > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 3mm;
+  font-size: 9.5pt;
+}
+.doc-title dt {
+  color: var(--paper-soft);
+}
+.doc-title dd {
+  margin: 0;
+  font-weight: 600;
+  min-width: 26mm;
+  text-align: end;
+}
+
+.doc-customer {
+  margin: 5mm 0;
+  padding: 3mm 4mm;
+  background: var(--paper-band);
+  border-radius: 2mm;
+}
+.doc-customer p {
+  margin: 0;
+  font-size: 9.5pt;
+  color: var(--paper-soft);
+}
+.doc-customer-name {
+  font-size: 11pt !important;
+  font-weight: 600;
+  color: var(--paper-ink) !important;
+  margin-bottom: 0.5mm !important;
+}
+
+.doc-label {
+  font-size: 8pt;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--paper-soft);
+  margin: 0 0 1mm !important;
+  text-transform: uppercase;
+}
+
+.doc-table-wrap {
+  overflow-x: auto;
+}
+.doc-table {
+  width: 100%;
+  /* กว้างพอให้หัวคอลัมน์ทั้งหกอ่านออกโดยไม่ถูกบีบ ต่ำกว่านี้ตัวเลขจะฉีกบรรทัด */
+  min-width: 460px;
+  border-collapse: collapse;
+  font-size: 9.5pt;
+  margin-bottom: 4mm;
+}
+.doc-table thead th {
+  background: var(--paper-ink);
+  color: #fff;
+  padding: 2mm 2.5mm;
+  font-size: 9pt;
+  font-weight: 600;
+  text-align: start;
+  white-space: nowrap;
+}
+.doc-table thead th.num {
+  text-align: end;
+}
+.doc-table tbody td {
+  padding: 2mm 2.5mm;
+  border-bottom: 1px solid var(--paper-line);
+  vertical-align: top;
+}
+.doc-item-name {
+  display: block;
+  font-weight: 500;
+}
+.doc-item-desc {
+  display: block;
+  font-size: 8.5pt;
+  color: var(--paper-soft);
+}
+
+.doc-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  align-items: flex-start;
+}
+.doc-summary-left {
+  flex: 1;
+  min-width: 0;
+  font-size: 9pt;
+}
+.doc-bahttext {
+  margin: 0;
+  font-weight: 600;
+  font-size: 10pt;
+}
+.doc-note {
+  margin: 0;
+  color: var(--paper-soft);
+  white-space: pre-wrap;
+}
+.doc-mt {
+  margin-top: 4mm !important;
+}
+
+.doc-totals {
+  margin: 0;
+  width: 78mm;
+  flex-shrink: 0;
+  font-size: 9.5pt;
+}
+.doc-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4mm;
+  padding: 1.2mm 0;
+}
+.doc-totals dt {
+  color: var(--paper-soft);
+}
+.doc-totals dd {
+  margin: 0;
+  font-weight: 500;
+}
+.doc-total-row {
+  border-top: 1px solid var(--paper-ink);
+  border-bottom: 2px solid var(--paper-ink);
+  margin-top: 1mm;
+  font-size: 11pt;
+}
+.doc-total-row dt,
+.doc-total-row dd {
+  font-weight: 700 !important;
+  color: var(--paper-ink) !important;
+}
+
+.doc-terms {
+  margin-top: 6mm;
+  padding-top: 3mm;
+  border-top: 1px solid var(--paper-line);
+  font-size: 9pt;
+  color: var(--paper-soft);
+}
+.doc-terms p:last-child {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.doc-signs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12mm;
+  margin-top: 12mm;
+  page-break-inside: avoid;
+}
+.doc-sign-box {
+  height: 22mm;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1px dotted var(--paper-line);
+}
+.doc-sign-box img {
+  max-height: 21mm;
+  max-width: 100%;
+  object-fit: contain;
+}
+.doc-sign-line {
+  margin: 2mm 0 0;
+  text-align: center;
+  font-size: 9pt;
+  color: var(--paper-soft);
+}
+.doc-sign-name {
+  display: block;
+  color: var(--paper-ink);
+  font-weight: 600;
+  font-size: 10pt;
+}
+.doc-sign-date {
+  display: block;
+  font-size: 8.5pt;
+}
+
+/**
+ * พิมพ์เฉพาะตัวสัญญา
+ *
+ * สัญญาอยู่ในหน้าต่างซ้อนบนหน้ารถตู้ ถ้าสั่งพิมพ์ตรง ๆ จะได้ทั้งตารางเบื้องหลัง
+ * แถบปุ่ม และพื้นหลังทึบของหน้าต่างติดมาด้วย — ซ่อนทุกอย่างแล้วดึงเฉพาะแผ่นสัญญา
+ * ขึ้นมาเต็มหน้ากระดาษ (คลาสนี้ถูกใส่ไว้ที่ body ชั่วคราวตอนกดพิมพ์เท่านั้น)
+ */
+@media print {
+  body.printing-contract > * {
+    display: none !important;
+  }
+  body.printing-contract #van-contract-sheet {
+    display: block !important;
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+    color: #0f172a;
+    font-size: 11pt;
+  }
+  /* ต้องโชว์บรรพบุรุษทุกชั้นด้วย ไม่งั้นแผ่นที่ถูกซ่อนจากชั้นบนก็ยังไม่ขึ้น */
+  body.printing-contract :has(#van-contract-sheet) {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    background: none !important;
+    box-shadow: none !important;
+    max-height: none !important;
+  }
+}
+
+/**
+ * แถวที่ยังทำไม่ครบ — แดงจาง ๆ เต้นช้า ๆ
+ *
+ * ใช้กับรายการที่ "เปิดงานไปแล้วแต่ยังขาดของสำคัญ" เช่นทริปที่ไม่ได้ผูกเอกสารอ้างอิง
+ * ตั้งใจให้เห็นจากการกวาดตาทั้งตาราง ไม่ใช่ต้องอ่านทีละช่อง
+ *
+ * จังหวะช้า (2.4 วินาที) และความทึบต่ำ — กระพริบเร็วในตารางยาว ๆ ทำให้อ่านตัวเลข
+ * ข้างในไม่ได้ และรบกวนคนที่ไวต่อการเคลื่อนไหวบนหน้าจอ
+ */
+/* .ctr-row-warn = แถวรายการอาหารที่ยังไม่ผูกเมนู — ใช้จังหวะเดียวกัน
+   .ca-row-warn  = บิลเคลียร์เงินทดรองที่ตรวจไม่ผ่าน ต้องกลับไปแก้ */
+.van-row-warn > td,
+.ctr-row-warn > td,
+.ca-row-warn > td {
+  animation: rowWarn 2.4s ease-in-out infinite;
+}
+@keyframes rowWarn {
+  0%,
+  100% {
+    background: color-mix(in srgb, var(--color-danger) 6%, transparent);
+  }
+  50% {
+    background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+  }
+}
+/* .ctr-row-ok = ออเดอร์ที่ยังไม่ถึงวันส่ง — ยังไม่ต้องทำอะไร ไม่ใช่ความผิดพลาด
+   จึงเป็นพื้นเขียวนิ่ง ๆ ไม่กระพริบ ให้ต่างจากแถวที่ต้องรีบไปจัดการชัดเจน */
+.ctr-row-ok > td {
+  background: color-mix(in srgb, var(--color-ok) 8%, transparent);
+}
+
+/* เคารพการตั้งค่าระบบว่าไม่ต้องการภาพเคลื่อนไหว — คงสีไว้เฉย ๆ ยังเห็นชัดพอ */
+@media (prefers-reduced-motion: reduce) {
+  .van-row-warn > td,
+  .ctr-row-warn > td,
+  .ca-row-warn > td {
+    animation: none;
+    background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  }
+}
+
+/* ---- แผ่นกระดาษบนพื้นหลังเทา เวลาดูบนหน้าจอ ---- */
+.doc-stage {
+  background: #64748b1a;
+  padding: 1.5rem 0.75rem;
+  overflow-x: auto;
+}
+
+/**
+ * เอกสารที่ยังไม่ผ่านการอนุมัติ — ดูได้ แต่พิมพ์ออกมาใช้ไม่ได้
+ *
+ * ปุ่มพิมพ์ถูกซ่อนไปแล้ว แต่ Ctrl+P ของเบราว์เซอร์ห้ามไม่ได้ ลายน้ำจึงเป็นด่านสุดท้าย
+ * ที่ทำให้แผ่นที่หลุดออกไปดูออกทันทีว่ายังไม่ใช่ฉบับที่อนุมัติแล้ว
+ * ตั้งบน .doc-stage ไม่ใช่ในตัวเอกสาร เพราะเป็นสถานะของการอนุมัติ ไม่ใช่ของเนื้อเอกสาร
+ */
+.doc-locked {
+  position: relative;
+}
+.doc-locked::after {
+  content: 'รออนุมัติ — ห้ามใช้';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: clamp(2rem, 9vw, 5rem);
+  font-weight: 800;
+  color: #dc262626;
+  transform: rotate(-24deg);
+  pointer-events: none;
+  white-space: nowrap;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/**
+ * กระดาษเอกสารบนจอมือถือ
+ *
+ * ขอบกระดาษ 14mm ทั้งสองข้างกินจอ 360px ไปเกินหนึ่งในสี่ เหลือที่ให้เนื้อหาน้อยจน
+ * หัวเอกสารกับตารางเบียดกัน — ย่อขอบลงเฉพาะบนจอ ส่วนตอนพิมพ์ยังใช้ขอบเต็ม
+ */
+/**
+ * ความกว้างคอลัมน์ของกระดานครัว
+ *
+ * แคบลงบนมือถือเพื่อให้เห็นได้เกือบสองคอลัมน์พร้อมกัน — เห็นทีละคอลัมน์แล้ว
+ * ไม่รู้ว่างานไหลไปทางไหนต่อ ซึ่งเป็นสิ่งเดียวที่กระดานนี้มีไว้บอก
+ */
+:root {
+  --kanban-col: 13rem;
+}
+@media (max-width: 640px) {
+  :root {
+    --kanban-col: 10rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .doc-sheet {
+    padding: 6mm 5mm 8mm;
+    font-size: 10pt;
+  }
+  .doc-head {
+    flex-direction: column;
+    gap: 4mm;
+  }
+
+  /**
+   * ยอดรวมลงมาอยู่ใต้ข้อความ ไม่ใช่วางข้าง ๆ
+   *
+   * ตารางยอดรวมกว้าง 78mm และตั้ง flex-shrink: 0 ไว้ (ตั้งใจให้ตัวเลขไม่ถูกบีบ
+   * ตอนพิมพ์ลงกระดาษ A4) แต่บนจอ 360px มันกินที่เกือบทั้งแถว เหลือให้คอลัมน์ซ้าย
+   * ไม่กี่พิกเซล จนตัวอักษรไทยตกบรรทัดละตัว — ลูกค้าที่เปิดลิงก์ใบเสนอราคาจากมือถือ
+   * เห็นหน้านี้เป็นอย่างแรก จึงต้องวางซ้อนกันแทนการวางข้างกัน
+   */
+  .doc-summary {
+    flex-direction: column;
+    gap: 5mm;
+  }
+  .doc-totals {
+    width: 100%;
+  }
+  /* ช่องเซ็นสองช่องเรียงกันบนจอแคบจะแคบเกินกว่าจะเซ็นหรืออ่านชื่อได้ */
+  .doc-signs {
+    grid-template-columns: 1fr;
+    gap: 8mm;
+    margin-top: 8mm;
+  }
+}
+
+/* แสดงเฉพาะบนกระดาษ — เช่นหัวรายงานของหน้าวิเคราะห์ธุรกิจ */
+.print-only {
+  display: none;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  /* หน้าวิเคราะห์ธุรกิจ / สรุปบัญชี: การ์ดไม่ถูกตัดครึ่งข้ามหน้า */
+  .insights-print .card,
+  .print-avoid-break {
+    break-inside: avoid;
+  }
+  /* พิมพ์เอกสารขายทั้งชุด — แผ่นละใบ */
+  .accounting-print-sheet {
+    break-after: page;
+  }
+  .accounting-print-sheet:last-child {
+    break-after: auto;
+  }
+  /**
+   * ห้ามตัด padding ของ <main> ตอนพิมพ์
+   *
+   * หน้าพิมพ์ (ใบเสร็จ · สลิปเงินเดือน) ใช้ margin ติดลบ -m-4/-m-6 ครอบเนื้อหา
+   * เพื่อหักล้าง padding ของ main ให้เอกสารเต็มกรอบพอดี ถ้าตัด padding ทิ้ง
+   * margin ติดลบจะไม่เหลืออะไรให้หักล้าง เนื้อหาจึงกว้างเกินกระดาษแล้วถูกตัด
+   * ทั้งซ้ายและขวา — กรอบของแอปถูกซ่อนด้วย .no-print อยู่แล้ว เท่านี้พอ
+   */
+  /* กระดาษกว้างพออยู่แล้ว กรอบเลื่อนจะทำให้ส่วนที่เลยขอบหายไปตอนพิมพ์ */
+  .doc-table-wrap {
+    overflow: visible;
+  }
+  .doc-sheet {
+    padding: 14mm 14mm 12mm;
+  }
+  body {
+    background: #fff;
+  }
+  .card {
+    box-shadow: none;
+    border-color: #cbd5e1;
+  }
+
+  /* เอกสารเต็มหน้ากระดาษ ไม่มีเงา ไม่มีพื้นหลัง */
+  .doc-stage {
+    background: #fff;
+    padding: 0;
+    overflow: visible;
+  }
+  .doc-sheet {
+    width: auto;
+    min-height: auto;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  .doc-table thead th {
+    /* ให้พื้นหลังหัวตารางพิมพ์ออกมาจริง ไม่ถูกเบราว์เซอร์ตัดทิ้ง */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .doc-customer {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+}
+
+/* ---- พนักงาน AI ประจำหัวข้อคอนเทนต์ (app/(app)/content-ai/Worker.js) ----
+   แขน/ขาเป็นเส้นในพิกัด viewBox 100×100 หมุนรอบไหล่ (50,44) และสะโพก (50,64) */
+.aiw .aiw-leg,
+.aiw .aiw-arm,
+.aiw .aiw-body,
+.aiw .aiw-head,
+.aiw .aiw-eyes {
+  transform-box: view-box;
+}
+.aiw .aiw-leg { transform-origin: 50px 64px; }
+.aiw .aiw-arm { transform-origin: 50px 44px; }
+.aiw .aiw-body { transform-origin: 50px 90px; }
+.aiw .aiw-head { transform-origin: 50px 38px; }
+.aiw .aiw-eyes { transform-origin: 50px 27px; }
+/* ท่ายืนปกติ — กางแขนขาเล็กน้อย */
+.aiw .aiw-leg-a { transform: rotate(8deg); }
+.aiw .aiw-leg-b { transform: rotate(-8deg); }
+.aiw .aiw-arm-a { transform: rotate(28deg); }
+.aiw .aiw-arm-b { transform: rotate(-28deg); }
+.aiw-ground { color: var(--color-line-strong); }
+.aiw-bubble { animation: aiw-in 0.3s ease-out; }
+.aiw:not(.aiw-sleep) .aiw-eyes { animation: aiw-blink 4s infinite; }
+
+/* วิ่งวุ่นไปมา */
+.aiw-run .aiw-person { animation: aiw-dash 4.2s linear infinite; }
+.aiw-run .aiw-body { animation: aiw-bob 0.25s ease-in-out infinite alternate; }
+.aiw-run .aiw-leg-a,
+.aiw-run .aiw-arm-b { animation: aiw-swing 0.5s ease-in-out infinite alternate; }
+.aiw-run .aiw-leg-b,
+.aiw-run .aiw-arm-a { animation: aiw-swing 0.5s ease-in-out infinite alternate-reverse; }
+.aiw-prop { opacity: 0; animation: aiw-pop 2.4s ease-out infinite; }
+.aiw-prop-0 { left: 12%; top: 42%; }
+.aiw-prop-1 { right: 12%; top: 38%; animation-delay: 0.6s; }
+.aiw-prop-2 { left: 24%; top: 66%; animation-delay: 1.2s; }
+.aiw-prop-3 { right: 24%; top: 64%; animation-delay: 1.8s; }
+
+/* รอคิว — เคาะเท้า */
+.aiw-queued .aiw-leg-a { animation: aiw-tap 0.45s ease-in-out infinite alternate; }
+.aiw-queued .aiw-body,
+.aiw-idle .aiw-body { animation: aiw-breathe 2s ease-in-out infinite alternate; }
+.aiw-hourglass { animation: aiw-flip 2s ease-in-out infinite; }
+
+/* คอนเทนต์ใหม่พร้อม — ชูมือกระโดด */
+.aiw-ready .aiw-body { animation: aiw-jump 0.5s ease-in-out infinite alternate; }
+.aiw-ready .aiw-arm-a { animation: aiw-cheer-a 0.5s ease-in-out infinite alternate; }
+.aiw-ready .aiw-arm-b { animation: aiw-cheer-b 0.5s ease-in-out infinite alternate; }
+.aiw-badge { animation: aiw-pulse 1.2s ease-in-out infinite; }
+
+/* ปิดอัตโนมัติ — หลับ */
+.aiw-sleep .aiw-head { transform: rotate(14deg); }
+.aiw-sleep .aiw-body { animation: aiw-breathe 3s ease-in-out infinite alternate; }
+.aiw-z { position: absolute; opacity: 0; animation: aiw-zzz 3s ease-out infinite; }
+.aiw-z-0 { font-size: 0.7rem; }
+.aiw-z-1 { left: 0.5rem; top: -0.6rem; font-size: 0.85rem; animation-delay: 1s; }
+.aiw-z-2 { left: 1rem; top: -1.3rem; font-size: 1rem; animation-delay: 2s; }
+
+/* ผิดพลาด — ส่ายหัว */
+.aiw-error .aiw-head { animation: aiw-shake 2s ease-in-out infinite; }
+.aiw-alert { animation: aiw-pulse 1s ease-in-out infinite; }
+
+@keyframes aiw-in { from { opacity: 0; scale: 0.85; } to { opacity: 1; scale: 1; } }
+@keyframes aiw-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+@keyframes aiw-dash {
+  0% { transform: translateX(-70px) scaleX(1); }
+  46% { transform: translateX(70px) scaleX(1); }
+  50% { transform: translateX(70px) scaleX(-1); }
+  96% { transform: translateX(-70px) scaleX(-1); }
+  100% { transform: translateX(-70px) scaleX(1); }
+}
+@keyframes aiw-bob { from { transform: translateY(0) rotate(8deg); } to { transform: translateY(-3px) rotate(8deg); } }
+@keyframes aiw-swing { from { transform: rotate(38deg); } to { transform: rotate(-38deg); } }
+@keyframes aiw-pop {
+  0% { opacity: 0; transform: translateY(8px) scale(0.6); }
+  20% { opacity: 1; transform: translateY(0) scale(1); }
+  70% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { opacity: 0; transform: translateY(-18px) scale(0.9); }
+}
+@keyframes aiw-tap { from { transform: rotate(8deg); } to { transform: rotate(-6deg); } }
+@keyframes aiw-breathe { from { transform: translateY(0); } to { transform: translateY(-1.5px); } }
+@keyframes aiw-flip { 0%, 60% { transform: rotate(0); } 100% { transform: rotate(180deg); } }
+@keyframes aiw-jump { from { transform: translateY(0); } to { transform: translateY(-9px); } }
+@keyframes aiw-cheer-a { from { transform: rotate(115deg); } to { transform: rotate(145deg); } }
+@keyframes aiw-cheer-b { from { transform: rotate(-115deg); } to { transform: rotate(-145deg); } }
+@keyframes aiw-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+@keyframes aiw-zzz {
+  0% { opacity: 0; transform: translate(0, 6px); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translate(10px, -14px); }
+}
+@keyframes aiw-shake {
+  0%, 30%, 100% { transform: rotate(0); }
+  5%, 15% { transform: rotate(-10deg); }
+  10%, 20% { transform: rotate(10deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aiw *,
+  .aiw-badge {
+    animation: none !important;
+  }
+  .aiw .aiw-prop,
+  .aiw .aiw-z { opacity: 1; }
+}

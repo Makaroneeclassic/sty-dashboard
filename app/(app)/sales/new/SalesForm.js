@@ -1,0 +1,783 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import toast from 'react-hot-toast';
+import { Building2, LoaderCircle, Plus, RefreshCw, Trash2, TriangleAlert, Wand2 } from 'lucide-react';
+import { BUSINESS_LINES, detectBusinessLine } from '@/lib/business-line';
+import { formatBaht, toISODate } from '@/lib/thai';
+import {
+  summariseDocument,
+  availableDocTypes,
+  defaultVatFor,
+  composeAddress,
+  bahtText,
+  DEFAULT_QUOTATION_TERMS,
+} from '@/lib/tax';
+import { UNIT_OPTIONS, UNIT_LIST_ID } from '@/lib/units';
+
+const EMPTY_ITEM = { name: '', description: '', quantity: 1, unitLabel: 'รายการ', unitPrice: '', discountAmount: 0, isVatExempt: false };
+
+/** ค่าเริ่มต้นของฟอร์ม — ใบใหม่เริ่มจากค่าว่าง ใบที่แก้ไขเริ่มจากค่าที่บันทึกไว้ */
+function initialForm(doc) {
+  if (!doc) {
+    return {
+      issueDate: toISODate(new Date()),
+      validUntil: '',
+      dueDate: '',
+      customerName: '',
+      customerTaxId: '',
+      // ว่างไว้ — เดิมเติม "สำนักงานใหญ่" ให้ทุกใบ ลูกค้าบุคคลทั่วไปจึงมีสาขาติดมาบนเอกสาร
+      customerBranch: '',
+      customerAddress: '',
+      customerPhone: '',
+      customerEmail: '',
+      contactPerson: '',
+      discountAmount: 0,
+      vatMode: 'none',
+      vatRate: 0,
+      withholdingRate: '',
+      depositPercent: '',
+      notes: '',
+      terms: '',
+      internalNotes: '',
+      businessLine: null,
+    };
+  }
+  const date = (v) => (v ? String(v).slice(0, 10) : '');
+  const numOrBlank = (v) => (v == null ? '' : String(Number(v)));
+  return {
+    issueDate: date(doc.issueDate),
+    validUntil: date(doc.validUntil),
+    dueDate: date(doc.dueDate),
+    customerName: doc.customerName ?? '',
+    customerTaxId: doc.customerTaxId ?? '',
+    customerBranch: doc.customerBranch ?? '',
+    customerAddress: doc.customerAddress ?? '',
+    customerPhone: doc.customerPhone ?? '',
+    customerEmail: doc.customerEmail ?? '',
+    contactPerson: doc.contactPerson ?? '',
+    discountAmount: Number(doc.discountAmount ?? 0),
+    vatMode: doc.vatMode ?? 'none',
+    vatRate: Number(doc.vatRate ?? 0),
+    withholdingRate: numOrBlank(doc.withholdingRate),
+    depositPercent: numOrBlank(doc.depositPercent),
+    notes: doc.notes ?? '',
+    terms: doc.terms ?? '',
+    internalNotes: doc.internalNotes ?? '',
+    businessLine: doc.businessLine ?? null,
+  };
+}
+
+/**
+ * ฟอร์มออกเอกสารขาย — ใช้ทั้งตอนออกใบใหม่และตอนแก้ใบเดิม
+ *
+ * "ปุ่ม setup หัวบริษัทอัตโนมัติ" ทำงานสองชั้น:
+ *   1. เลือกบริษัท -> หัวเอกสาร เงื่อนไข และค่า VAT ถูกเติมทันที
+ *   2. ปุ่ม "ดึงค่าตั้งต้นใหม่" -> ดึงค่าจากโปรไฟล์บริษัทมาทับ เผื่อแก้ที่หน้าตั้งค่าแล้ว
+ *
+ * โหมดแก้ไข (`initialDoc` ไม่ว่าง) ล็อกบริษัทผู้ออกกับชนิดเอกสารไว้ — สองอย่างนี้
+ * ผูกกับเลขที่เอกสารที่ออกไปแล้ว เปลี่ยนเมื่อไรใบที่ลูกค้าถืออยู่จะกลายเป็นคนละใบ
+ *
+ * ยอดเงินคำนวณด้วย summariseDocument() ตัวเดียวกับที่ API ใช้
+ */
+export default function SalesForm({ companies, defaultCompanyId, defaultType, initialDoc, needsReason = false, prefill = null }) {
+  const router = useRouter();
+  const editing = Boolean(initialDoc);
+  const [companyId, setCompanyId] = useState(
+    initialDoc?.companyId ?? companies.find((c) => c.id === defaultCompanyId)?.id ?? companies[0]?.id ?? ''
+  );
+  const company = companies.find((c) => c.id === companyId);
+
+  const [docType, setDocType] = useState(initialDoc?.docType ?? defaultType);
+  const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [items, setItems] = useState(() =>
+    initialDoc?.items?.length
+      ? initialDoc.items.map((i) => ({
+          name: i.name ?? '',
+          description: i.description ?? '',
+          quantity: Number(i.quantity ?? 1),
+          unitLabel: i.unitLabel ?? 'รายการ',
+          unitPrice: Number(i.unitPrice ?? 0),
+          discountAmount: Number(i.discountAmount ?? 0),
+          isVatExempt: Boolean(i.isVatExempt),
+        }))
+      : prefill?.items?.length
+        ? prefill.items.map((i) => ({ ...EMPTY_ITEM, ...i }))
+        : [{ ...EMPTY_ITEM }]
+  );
+  // prefill = ใบใหม่ที่มาจากเครื่องมืออื่น (เช่นเครื่องคำนวณฟิล์ม) — เติมทับค่าว่างของใบใหม่
+  const [form, setForm] = useState(() => ({ ...initialForm(initialDoc), ...(initialDoc ? {} : (prefill?.form ?? {})) }));
+
+  /** เดาสายธุรกิจจากรายการที่กรอกไว้ — ฟังก์ชันเดียวกับที่เซิร์ฟเวอร์ใช้ */
+  function detectLine() {
+    const result = detectBusinessLine({ items, notes: form.notes, terms: form.terms, customerName: form.customerName });
+    if (!result.line) {
+      toast.error('ยังดูไม่ออกว่าเป็นธุรกิจไหน — กรอกรายการให้ละเอียดขึ้นหรือเลือกเอง');
+      return;
+    }
+    setForm((f) => ({ ...f, businessLine: result.line }));
+    toast.success(
+      `น่าจะเป็นงาน${BUSINESS_LINES[result.line]?.short}${
+        result.matched.length ? ` (เจอคำว่า “${result.matched.slice(0, 3).join('”, “')}”)` : ''
+      }`
+    );
+  }
+
+  const docTypes = useMemo(() => availableDocTypes(company), [company]);
+
+  /** เติมค่าตั้งต้นจากโปรไฟล์บริษัท — เรียกตอนเปลี่ยนบริษัทและตอนกดปุ่ม */
+  function applyCompanyDefaults(target = company) {
+    if (!target) return;
+    const vat = defaultVatFor(target);
+    setForm((prev) => ({
+      ...prev,
+      vatMode: vat.vatMode,
+      vatRate: vat.vatRate,
+      withholdingRate: target.withholdingRate ? String(Number(target.withholdingRate)) : '',
+      // เงื่อนไขของบริษัทคือเงื่อนไขใบเสนอราคา (ยืนราคา · มัดจำ) — ใบเสร็จ/ใบกำกับภาษีไม่ต้องมี
+      // บริษัทที่ยังไม่ได้ตั้งของตัวเอง ใช้ชุดตั้งต้นไปก่อน ดีกว่าปล่อยช่องว่าง
+      terms: docType === 'quotation' ? (target.quotationTerms ?? DEFAULT_QUOTATION_TERMS) : '',
+    }));
+    // บริษัทที่ไม่ได้จด VAT ออกใบกำกับภาษีไม่ได้ — ถอยไปเป็นใบเสร็จรับเงิน
+    if (!target.vatRegistered && (docType === 'tax_invoice' || docType === 'receipt_tax_invoice')) {
+      setDocType('receipt');
+    }
+  }
+
+  // โหมดแก้ไขต้องไม่ดึงค่าตั้งต้นของบริษัททับตอนเปิดหน้า — จะกลายเป็นล้างเงื่อนไข
+  // และค่า VAT ที่ตั้งไว้เฉพาะใบนี้ทิ้งโดยที่ยังไม่ได้แตะอะไรเลย
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      if (editing) return;
+    }
+    applyCompanyDefaults();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  /**
+   * เปลี่ยนชนิดเอกสาร — เงื่อนไขใบเสนอราคาที่เติมให้อัตโนมัติไม่ควรติดไปบนใบเสร็จ
+   * ("ยืนราคา 7 วัน · มัดจำ 50%" บนใบเสร็จรับเงินคือข้อความที่ผิดความหมาย)
+   * ล้าง/เติมให้เฉพาะเมื่อช่องยังเป็นค่าตั้งต้น ข้อความที่พิมพ์เองไม่ถูกแตะ
+   */
+  const prevDocType = useRef(docType);
+  useEffect(() => {
+    if (prevDocType.current === docType) return;
+    prevDocType.current = docType;
+    const preset = company?.quotationTerms ?? DEFAULT_QUOTATION_TERMS;
+    setForm((prev) => {
+      if (docType === 'quotation' && !prev.terms?.trim()) return { ...prev, terms: preset };
+      if (docType !== 'quotation' && prev.terms === preset) return { ...prev, terms: '' };
+      return prev;
+    });
+  }, [docType, company]);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  function updateItem(index, key, value) {
+    setItems((prev) => prev.map((it, i) => (i === index ? { ...it, [key]: value } : it)));
+  }
+
+  const totals = useMemo(
+    () =>
+      summariseDocument({
+        items: items.filter((i) => i.name.trim()),
+        discountAmount: Number(form.discountAmount) || 0,
+        vatMode: form.vatMode,
+        vatRate: Number(form.vatRate) || 0,
+        withholdingRate: form.withholdingRate === '' ? null : Number(form.withholdingRate),
+        depositPercent: form.depositPercent === '' ? null : Number(form.depositPercent),
+      }),
+    [items, form]
+  );
+
+  async function submit(event, asDraft = false) {
+    event.preventDefault();
+    if (!form.customerName.trim()) {
+      toast.error('กรุณากรอกชื่อลูกค้า');
+      return;
+    }
+    const filled = items.filter((i) => i.name.trim());
+    if (filled.length === 0) {
+      toast.error('กรุณาเพิ่มรายการอย่างน้อย 1 รายการ');
+      return;
+    }
+
+    if (editing && needsReason && !reason.trim()) {
+      toast.error('ใบที่ลูกค้ายืนยันแล้ว ต้องระบุเหตุผลที่แก้ไข');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const payload = {
+        ...form,
+        items: filled,
+        withholdingRate: form.withholdingRate === '' ? null : Number(form.withholdingRate),
+        depositPercent: form.depositPercent === '' ? null : Number(form.depositPercent),
+      };
+      const res = editing
+        ? await fetch(`/api/sales/${initialDoc.id}`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...payload, action: 'update', reason: reason.trim() }),
+          })
+        : await fetch('/api/sales', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...payload, ...(prefill?.extra ?? {}), companyId, docType, status: asDraft ? 'draft' : 'sent' }),
+          });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? 'บันทึกไม่สำเร็จ');
+        return;
+      }
+      toast.success(
+        editing
+          ? `แก้ไข ${data.document.docNumber} เรียบร้อย`
+          : `ออก${docTypes.find((t) => t.key === docType)?.labelTh ?? 'เอกสาร'}เลขที่ ${data.document.docNumber} แล้ว`
+      );
+      router.push(`/sales/${data.document.id}`);
+      router.refresh();
+    } catch {
+      toast.error('ติดต่อเซิร์ฟเวอร์ไม่ได้');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => submit(e, false)} className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_20rem] items-start">
+      <div className="space-y-5">
+        {/* ---- บริษัทผู้ออก ---- */}
+        <section className="card">
+          <div className="card-header">
+            <h3 className="card-title flex items-center gap-2">
+              <Building2 size={16} /> ออกในนามบริษัท
+            </h3>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => applyCompanyDefaults()}>
+              <RefreshCw size={14} /> ดึงค่าตั้งต้นใหม่
+            </button>
+          </div>
+          <div className="card-body space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="field">
+                <label className="label" htmlFor="sd-company">
+                  บริษัท
+                </label>
+                <select
+                  id="sd-company"
+                  className="select"
+                  value={companyId}
+                  onChange={(e) => setCompanyId(e.target.value)}
+                  disabled={editing}
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.code})
+                    </option>
+                  ))}
+                </select>
+                {editing ? <p className="hint">บริษัทผู้ออกผูกกับเลขที่เอกสารแล้ว เปลี่ยนไม่ได้</p> : null}
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="sd-type">
+                  ชนิดเอกสาร
+                </label>
+                <select
+                  id="sd-type"
+                  className="select"
+                  value={docType}
+                  onChange={(e) => setDocType(e.target.value)}
+                  disabled={editing}
+                >
+                  {docTypes.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.labelTh}
+                    </option>
+                  ))}
+                </select>
+                {!company?.vatRegistered ? (
+                  <p className="hint">บริษัทนี้ยังไม่ได้จดทะเบียน VAT จึงออกใบกำกับภาษีไม่ได้</p>
+                ) : null}
+              </div>
+            </div>
+
+            {/* ---- สายธุรกิจ ----
+                 ตัดสินว่าใบนี้จะถูกหยิบไปเปิดงานในโมดูลไหนได้ (รถตู้/หม้อโปรด/สถานที่/เอเจนซี่)
+                 ปุ่ม "ตรวจให้" อ่านจากรายการที่กรอกไว้แล้วเดาให้ — เดาผิดกดเปลี่ยนเองได้ */}
+            <div className="field">
+              <label className="label">สายธุรกิจของงานนี้</label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {Object.values(BUSINESS_LINES).map((line) => (
+                  <button
+                    key={line.key}
+                    type="button"
+                    className={`btn btn-sm ${form.businessLine === line.key ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setForm((f) => ({ ...f, businessLine: line.key }))}
+                  >
+                    {line.short}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`btn btn-sm ${form.businessLine ? 'btn-ghost' : 'btn-primary'}`}
+                  onClick={() => setForm((f) => ({ ...f, businessLine: null }))}
+                >
+                  ยังไม่ระบุ
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm ms-1" onClick={detectLine}>
+                  <Wand2 size={14} /> ตรวจให้
+                </button>
+              </div>
+              <p className="hint">
+                {form.businessLine
+                  ? `ใบนี้จะขึ้นในรายการเปิดงานของ${BUSINESS_LINES[form.businessLine]?.label}เท่านั้น`
+                  : 'ยังไม่ระบุ = ทุกโมดูลหยิบไปเปิดงานได้ · แก้ทีหลังได้ที่หน้าเอกสาร'}
+              </p>
+            </div>
+
+            {/* หัวเอกสารที่จะถูกพิมพ์ลงบนใบ — เติมอัตโนมัติจากโปรไฟล์บริษัท */}
+            <div className="rounded-lg bg-[var(--color-surface-muted)] p-3 text-sm">
+              <p className="font-semibold">{company?.legalName || company?.name}</p>
+              <p className="text-[var(--color-ink-soft)] text-xs mt-0.5">
+                {composeAddress(company) ?? 'ยังไม่ได้กรอกที่อยู่'}
+              </p>
+              <p className="text-[var(--color-ink-soft)] text-xs">
+                {company?.taxId ? `เลขประจำตัวผู้เสียภาษี ${company.taxId}` : 'ยังไม่ได้กรอกเลขผู้เสียภาษี'}
+                {company?.branchName ? ` (${company.branchName})` : ''}
+                {company?.phone ? ` · โทร. ${company.phone}` : ''}
+              </p>
+              {(!company?.taxId || !company?.addressLine) && (
+                <p className="mt-2 text-xs text-[var(--color-warn)] flex items-start gap-1.5">
+                  <TriangleAlert size={13} className="mt-0.5 shrink-0" />
+                  ข้อมูลหัวบริษัทยังไม่ครบ —{' '}
+                  <Link href="/settings/company" className="underline">
+                    ไปกรอกที่หน้าข้อมูลบริษัท
+                  </Link>
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* ---- ลูกค้า ---- */}
+        <section className="card">
+          <div className="card-header">
+            <h3 className="card-title">ข้อมูลลูกค้า</h3>
+          </div>
+          <div className="card-body grid gap-4 sm:grid-cols-2">
+            <div className="field sm:col-span-2">
+              <label className="label" htmlFor="sd-cname">
+                ชื่อลูกค้า / บริษัท <span className="text-[var(--color-danger)]">*</span>
+              </label>
+              <input id="sd-cname" className="input" value={form.customerName} onChange={set('customerName')} required />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-ctax">
+                เลขประจำตัวผู้เสียภาษี
+              </label>
+              <input id="sd-ctax" className="input tnum" maxLength={13} value={form.customerTaxId} onChange={set('customerTaxId')} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-cbranch">
+                สาขา
+              </label>
+              <input
+                id="sd-cbranch"
+                className="input"
+                placeholder="เช่น สำนักงานใหญ่ / 00001"
+                value={form.customerBranch}
+                onChange={set('customerBranch')}
+              />
+              <p className="hint">กรอกเฉพาะลูกค้านิติบุคคลที่มีเลขผู้เสียภาษี — บุคคลทั่วไปเว้นว่าง</p>
+            </div>
+            <div className="field sm:col-span-2">
+              <label className="label" htmlFor="sd-caddr">
+                ที่อยู่
+              </label>
+              <textarea id="sd-caddr" className="textarea min-h-16" value={form.customerAddress} onChange={set('customerAddress')} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-cphone">
+                โทรศัพท์
+              </label>
+              <input id="sd-cphone" className="input" value={form.customerPhone} onChange={set('customerPhone')} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-cemail">
+                อีเมล
+              </label>
+              <input id="sd-cemail" type="email" className="input" value={form.customerEmail} onChange={set('customerEmail')} />
+            </div>
+            <div className="field sm:col-span-2">
+              <label className="label" htmlFor="sd-contact">
+                ผู้ติดต่อ
+              </label>
+              <input id="sd-contact" className="input" value={form.contactPerson} onChange={set('contactPerson')} />
+            </div>
+          </div>
+        </section>
+
+        {/* ---- รายการ ---- */}
+        <section className="card">
+          <div className="card-header">
+            <h3 className="card-title">รายการ</h3>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setItems((p) => [...p, { ...EMPTY_ITEM }])}>
+              <Plus size={14} /> เพิ่มรายการ
+            </button>
+          </div>
+          {/* ---- จอเล็ก: การ์ดต่อรายการ ----
+               ตารางหกคอลัมน์บีบลงจอมือถือแล้วช่องแคบจนอ่านค่าที่พิมพ์ไว้ไม่ออก
+               (ช่อง "หน่วย" เหลือกว้างพอแสดงตัวอักษรเดียว) จึงเปลี่ยนเป็นการ์ดที่มี
+               ป้ายกำกับทุกช่อง — ยาวกว่าแต่กรอกได้จริงด้วยนิ้วเดียว */}
+          <div className="card-body space-y-3 sm:hidden">
+            {items.map((item, index) => (
+              <div key={index} className="rounded-lg border border-[var(--color-line)] p-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--color-ink-muted)]">
+                    รายการที่ {index + 1}
+                  </span>
+                  {items.length > 1 ? (
+                    <button
+                      type="button"
+                      className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                      onClick={() => setItems((p) => p.filter((_, i) => i !== index))}
+                      aria-label={`ลบรายการที่ ${index + 1}`}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="field mb-0">
+                  <label className="label" htmlFor={`m-name-${index}`}>ชื่อรายการ</label>
+                  <input
+                    id={`m-name-${index}`}
+                    className="input"
+                    placeholder="เช่น รับ-ส่งสนามบิน"
+                    value={item.name}
+                    onChange={(e) => updateItem(index, 'name', e.target.value)}
+                  />
+                </div>
+
+                <div className="field mb-0">
+                  <label className="label" htmlFor={`m-desc-${index}`}>คำอธิบายเพิ่มเติม</label>
+                  <input
+                    id={`m-desc-${index}`}
+                    className="input"
+                    placeholder="ถ้ามี"
+                    value={item.description}
+                    onChange={(e) => updateItem(index, 'description', e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="field mb-0">
+                    <label className="label" htmlFor={`m-qty-${index}`}>จำนวน</label>
+                    <input
+                      id={`m-qty-${index}`}
+                      type="number" min="0" step="0.01" inputMode="decimal"
+                      className="input tnum text-end"
+                      value={item.quantity}
+                      onChange={(e) => updateItem(index, 'quantity', e.target.value)}
+                    />
+                  </div>
+                  <div className="field mb-0">
+                    <label className="label" htmlFor={`m-unit-${index}`}>หน่วยนับ</label>
+                    <input
+                      id={`m-unit-${index}`}
+                      className="input"
+                      list={UNIT_LIST_ID}
+                      placeholder="เช่น ชุด"
+                      value={item.unitLabel}
+                      onChange={(e) => updateItem(index, 'unitLabel', e.target.value)}
+                    />
+                  </div>
+                  <div className="field mb-0">
+                    <label className="label" htmlFor={`m-price-${index}`}>ราคา/หน่วย</label>
+                    <input
+                      id={`m-price-${index}`}
+                      type="number" min="0" step="0.01" inputMode="decimal"
+                      className="input tnum text-end"
+                      placeholder="0.00"
+                      value={item.unitPrice}
+                      onChange={(e) => updateItem(index, 'unitPrice', e.target.value)}
+                    />
+                  </div>
+                  <div className="field mb-0">
+                    <label className="label" htmlFor={`m-disc-${index}`}>ส่วนลด</label>
+                    <input
+                      id={`m-disc-${index}`}
+                      type="number" min="0" step="0.01" inputMode="decimal"
+                      className="input tnum text-end"
+                      value={item.discountAmount}
+                      onChange={(e) => updateItem(index, 'discountAmount', e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-baseline justify-between border-t border-[var(--color-line)] pt-2">
+                  <span className="text-sm text-[var(--color-ink-muted)]">รวมรายการนี้</span>
+                  <span className="tnum font-semibold">
+                    {formatBaht(
+                      (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0) - (Number(item.discountAmount) || 0)
+                    )}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* ---- จอกลางขึ้นไป: ตารางเหมือนเดิม ---- */}
+          <div className="table-wrap hidden sm:block">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th style={{ minWidth: '14rem' }}>รายการ</th>
+                  <th className="num" style={{ minWidth: '5rem' }}>จำนวน</th>
+                  <th style={{ minWidth: '7rem' }}>หน่วย</th>
+                  <th className="num" style={{ minWidth: '7rem' }}>ราคา/หน่วย</th>
+                  <th className="num" style={{ minWidth: '6rem' }}>ส่วนลด</th>
+                  <th className="num" style={{ minWidth: '7rem' }}>รวม</th>
+                  <th style={{ width: '3rem' }} />
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item, index) => (
+                  <tr key={index}>
+                    <td>
+                      <input
+                        className="input mb-1"
+                        placeholder="ชื่อรายการ"
+                        value={item.name}
+                        onChange={(e) => updateItem(index, 'name', e.target.value)}
+                      />
+                      <input
+                        className="input"
+                        placeholder="คำอธิบายเพิ่มเติม (ถ้ามี)"
+                        value={item.description}
+                        onChange={(e) => updateItem(index, 'description', e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number" min="0" step="0.01" inputMode="decimal"
+                        className="input tnum text-end"
+                        value={item.quantity}
+                        onChange={(e) => updateItem(index, 'quantity', e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      {/* พิมพ์เองก็ได้ เลือกจากรายการก็ได้ — ดู lib/units.js */}
+                      <input
+                        className="input"
+                        list={UNIT_LIST_ID}
+                        value={item.unitLabel}
+                        onChange={(e) => updateItem(index, 'unitLabel', e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number" min="0" step="0.01" inputMode="decimal"
+                        className="input tnum text-end"
+                        placeholder="0.00"
+                        value={item.unitPrice}
+                        onChange={(e) => updateItem(index, 'unitPrice', e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number" min="0" step="0.01" inputMode="decimal"
+                        className="input tnum text-end"
+                        value={item.discountAmount}
+                        onChange={(e) => updateItem(index, 'discountAmount', e.target.value)}
+                      />
+                    </td>
+                    <td className="num tnum">
+                      {formatBaht(
+                        (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0) - (Number(item.discountAmount) || 0),
+                        { symbol: false }
+                      )}
+                    </td>
+                    <td>
+                      {items.length > 1 ? (
+                        <button
+                          type="button"
+                          className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                          onClick={() => setItems((p) => p.filter((_, i) => i !== index))}
+                          aria-label="ลบรายการ"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* รายการหน่วยนับใช้ร่วมกันทุกช่องในหน้านี้ ประกาศครั้งเดียวพอ */}
+          <datalist id={UNIT_LIST_ID}>
+            {UNIT_OPTIONS.map((u) => (
+              <option key={u} value={u} />
+            ))}
+          </datalist>
+        </section>
+
+        {/* ---- ข้อความ ---- */}
+        <section className="card">
+          <div className="card-body grid gap-4 sm:grid-cols-2">
+            <div className="field">
+              <label className="label" htmlFor="sd-notes">
+                หมายเหตุถึงลูกค้า
+              </label>
+              <textarea id="sd-notes" className="textarea" value={form.notes} onChange={set('notes')} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-terms">
+                เงื่อนไข
+              </label>
+              <textarea id="sd-terms" className="textarea" value={form.terms} onChange={set('terms')} />
+              <p className="hint">เติมจากค่าตั้งต้นของบริษัท แก้เฉพาะใบนี้ได้</p>
+            </div>
+            <div className="field sm:col-span-2">
+              <label className="label" htmlFor="sd-internal">
+                บันทึกภายใน (ลูกค้าไม่เห็น)
+              </label>
+              <input id="sd-internal" className="input" value={form.internalNotes} onChange={set('internalNotes')} />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* ---- แผงสรุป ---- */}
+      <aside className="card xl:sticky xl:top-20">
+        <div className="card-header">
+          <h3 className="card-title">สรุปยอด</h3>
+        </div>
+        <div className="card-body space-y-3.5 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="field">
+              <label className="label" htmlFor="sd-issue">วันที่ออก</label>
+              <input id="sd-issue" type="date" className="input" value={form.issueDate} onChange={set('issueDate')} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-valid">
+                {docType === 'quotation' ? 'ยืนราคาถึง' : 'ครบกำหนด'}
+              </label>
+              <input
+                id="sd-valid"
+                type="date"
+                className="input"
+                value={docType === 'quotation' ? form.validUntil : form.dueDate}
+                onChange={docType === 'quotation' ? set('validUntil') : set('dueDate')}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="label" htmlFor="sd-vatmode">ภาษีมูลค่าเพิ่ม</label>
+            <select
+              id="sd-vatmode"
+              className="select"
+              value={form.vatMode}
+              onChange={(e) => setForm({ ...form, vatMode: e.target.value, vatRate: e.target.value === 'none' ? 0 : Number(company?.vatRate ?? 7) })}
+              disabled={!company?.vatRegistered}
+            >
+              <option value="none">ไม่มี VAT</option>
+              <option value="exclusive">ราคายังไม่รวม VAT</option>
+              <option value="inclusive">ราคารวม VAT แล้ว</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="field">
+              <label className="label" htmlFor="sd-disc">ส่วนลดท้ายบิล</label>
+              <input id="sd-disc" type="number" min="0" step="0.01" className="input tnum" value={form.discountAmount} onChange={set('discountAmount')} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="sd-wht">หัก ณ ที่จ่าย %</label>
+              <input id="sd-wht" type="number" min="0" max="100" step="0.5" className="input tnum" placeholder="ไม่หัก" value={form.withholdingRate} onChange={set('withholdingRate')} />
+            </div>
+          </div>
+
+          {docType === 'quotation' ? (
+            <div className="field">
+              <label className="label" htmlFor="sd-dep">มัดจำ %</label>
+              <input id="sd-dep" type="number" min="0" max="100" step="5" className="input tnum" placeholder="ไม่เก็บมัดจำ" value={form.depositPercent} onChange={set('depositPercent')} />
+            </div>
+          ) : null}
+
+          <div className="divider" />
+
+          <Line label="รวมเป็นเงิน" value={formatBaht(totals.subtotal)} />
+          {totals.discountAmount > 0 ? <Line label="ส่วนลด" value={`-${formatBaht(totals.discountAmount)}`} /> : null}
+          {form.vatMode !== 'none' ? (
+            <>
+              <Line label="ราคาก่อนภาษี" value={formatBaht(totals.vatBase)} />
+              <Line label={`VAT ${totals.vatRate}%`} value={formatBaht(totals.vatAmount)} />
+            </>
+          ) : null}
+          <Line label="รวมทั้งสิ้น" value={<span className="font-semibold text-base">{formatBaht(totals.grandTotal)}</span>} />
+          {totals.withholdingAmount > 0 ? (
+            <>
+              <Line label="หัก ณ ที่จ่าย" value={`-${formatBaht(totals.withholdingAmount)}`} />
+              <Line label="ยอดชำระสุทธิ" value={<span className="font-semibold">{formatBaht(totals.netPayable)}</span>} />
+            </>
+          ) : null}
+          {totals.depositAmount > 0 ? <Line label="มัดจำ" value={formatBaht(totals.depositAmount)} /> : null}
+
+          <p className="text-xs text-[var(--color-ink-muted)] pt-1">({bahtText(totals.netPayable)})</p>
+
+          <div className="divider" />
+
+          {editing && needsReason ? (
+            <div className="field">
+              <label className="label" htmlFor="sd-reason">
+                เหตุผลที่แก้ไข <span className="text-[var(--color-danger)]">*</span>
+              </label>
+              <textarea
+                id="sd-reason"
+                className="textarea min-h-16"
+                placeholder="เช่น ลูกค้าขอเพิ่มรถอีก 1 คัน / ตกลงลดราคาใหม่ทางโทรศัพท์"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <p className="hint">ใบนี้ลูกค้ายืนยันแล้ว เหตุผลจะถูกเก็บไว้ในประวัติการเปลี่ยนแปลง</p>
+            </div>
+          ) : null}
+
+          <button type="submit" className="btn btn-primary w-full" disabled={busy}>
+            {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
+            {editing ? 'บันทึกการแก้ไข' : 'ออกเอกสาร'}
+          </button>
+          {editing ? (
+            <Link href={`/sales/${initialDoc.id}`} className="btn btn-ghost w-full">
+              ยกเลิก
+            </Link>
+          ) : (
+            <button type="button" className="btn btn-secondary w-full" onClick={(e) => submit(e, true)} disabled={busy}>
+              บันทึกเป็นร่าง
+            </button>
+          )}
+        </div>
+      </aside>
+    </form>
+  );
+}
+
+function Line({ label, value }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="text-[var(--color-ink-muted)]">{label}</span>
+      <span className="tnum text-end">{value}</span>
+    </div>
+  );
+}
