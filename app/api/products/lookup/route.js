@@ -13,7 +13,7 @@ import { prisma } from '@/lib/db';
 import { authorize, companyScope } from '@/lib/session';
 import { PRODUCT_TYPE, productForViewer, normaliseBarcode } from '@/lib/shop';
 import { fromThaiLayout, hasThai } from '@/lib/barcode-keyboard';
-import { ok, badRequest, notFound, routeError } from '@/lib/json';
+import { ok, badRequest, notFound, routeError, isUuid } from '@/lib/json';
 
 export async function GET(request) {
   const { session, response } = await authorize(request, 'product.view');
@@ -32,7 +32,17 @@ export async function GET(request) {
     const candidates = hasThai(code) ? [code, fromThaiLayout(code)] : [code];
     for (const candidate of candidates) {
       const hit = await findByCode(candidate);
-      if (hit) return ok({ ...hit, item: productForViewer(hit.item, session), scanned: candidate });
+      if (hit) {
+        // หน้า POS ส่งลูกค้าที่เลือกมาด้วย — คืนราคาล่าสุดที่เคยขายให้รายนี้
+        const partnerId = new URL(request.url).searchParams.get('partnerId');
+        const last = isUuid(partnerId)
+          ? await prisma.partnerLastPrice.findUnique({
+              where: { partnerId_itemId: { partnerId, itemId: hit.item.id } },
+              select: { lastPrice: true, lastDate: true },
+            })
+          : null;
+        return ok({ ...hit, item: productForViewer(hit.item, session), scanned: candidate, lastPrice: last });
+      }
     }
     return notFound(`ไม่พบสินค้ารหัส ${code}`);
   } catch (err) {

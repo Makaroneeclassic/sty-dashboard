@@ -241,6 +241,12 @@ model Company {
   taxInvoicePrefix       String  @default("TIV") @db.VarChar(10)
   /// true = ใช้ปี พ.ศ. ในเลขที่เอกสาร (QT-2569-0001), false = ค.ศ.
   numberUsesBuddhistYear Boolean @default(true)
+  /// standard = QT-2569-0001 · promaxx = ORNM69110001 (คำนำหน้า + ปป + ดด + เลขรันรายเดือน)
+  /// ร้าน STY ใช้ promaxx เพื่อให้เลขใบต่อจาก ProMaxx ได้ตอนตัดระบบ
+  docNumberStyle         String  @default("standard") @db.VarChar(10)
+  /// เปิดขายจริงที่หน้า POS แล้วหรือยัง — ช่วงที่ ProMaxx ยังเป็นระบบหลักต้องปิดไว้
+  /// กันบิลเดียวกันถูกออกสองระบบ (สต็อกและภาษีจะซ้ำ) ฐานข้อมูลสำหรับฝึกเปิดไว้ได้
+  posLive                Boolean @default(false)
 
   // ---- ข้อความมาตรฐานท้ายเอกสาร ----
   quotationTerms  String? @db.Text // เงื่อนไขการเสนอราคา
@@ -2158,14 +2164,15 @@ model InventoryItem {
   sourceRef       String?   @db.VarChar(64)
   sourceUpdatedAt DateTime? @db.Timestamptz(3)
 
-  company    Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  group      ItemGroup?         @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  supplier   Partner?           @relation("ItemSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+  company    Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  group      ItemGroup?          @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  supplier   Partner?            @relation("ItemSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
   movements  StockMovement[]
   barcodes   ItemBarcode[]
   lastPrices PartnerLastPrice[]
+  salesItems SalesDocumentItem[]
   /// ลบแบบกู้คืนได้ — เจ้าของระบบลบรายการนี้เมื่อไร (null = ยังไม่ถูกลบ)
-  deletedAt  DateTime?          @db.Timestamptz(3)
+  deletedAt  DateTime?           @db.Timestamptz(3)
 
   @@unique([companyId, sku])
   @@unique([companyId, sourceSystem, sourceRef])
@@ -2186,12 +2193,16 @@ model StockMovement {
   note           String?  @db.Text
   createdById    String?  @db.Uuid
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  /// เอกสารที่ทำให้เกิดการเคลื่อนไหว เช่น sales_document + id — null = บันทึกมือที่หน้าคลัง
+  sourceDocType  String?  @db.VarChar(30)
+  sourceDocId    String?  @db.Uuid
 
   company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   item    InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@index([companyId, createdAt])
   @@index([itemId])
+  @@index([sourceDocType, sourceDocId])
   @@map("stock_movements")
 }
 
@@ -2231,10 +2242,11 @@ model Partner {
   createdAt       DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
 
-  company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  addresses     PartnerAddress[]
-  suppliedItems InventoryItem[]    @relation("ItemSupplier")
-  lastPrices    PartnerLastPrice[]
+  company        Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  addresses      PartnerAddress[]
+  suppliedItems  InventoryItem[]    @relation("ItemSupplier")
+  lastPrices     PartnerLastPrice[]
+  salesDocuments SalesDocument[]
 
   @@unique([companyId, type, code])
   @@unique([companyId, sourceSystem, sourceRef])
@@ -2588,9 +2600,17 @@ model SalesDocument {
 
   // ---- ความเชื่อมโยง ----
   convertedFromId String? @db.Uuid // ใบเสนอราคาต้นทาง
+
+  // ---- ร้าน STY (POS) ----
+  /// คู่ค้าที่ผูกกับบิล (ชื่อ/ที่อยู่บนบิลยังเป็น snapshot ด้านบน)
+  partnerId    String? @db.Uuid
+  /// คำนำหน้าแบบ ProMaxx เช่น ORNM ORVM ORNC ORVC
+  docPrefix    String? @db.VarChar(10)
+  /// ตัดสต็อกแล้ว (สร้าง StockMovement ของทุกบรรทัดแล้ว)
+  stockPosted  Boolean @default(false)
   /// ที่มาของรายการ: manual | catering (หม้อโปรด) | van (thenext vip)
-  sourceSystem    String? @db.VarChar(20)
-  sourceRef       String? @db.VarChar(60) // id ในระบบต้นทาง
+  sourceSystem String? @db.VarChar(20)
+  sourceRef    String? @db.VarChar(60) // id ในระบบต้นทาง
 
   createdById  String    @db.Uuid
   approvedById String?   @db.Uuid
@@ -2614,6 +2634,7 @@ model SalesDocument {
   filmEstimates   FilmEstimate[]
 
   convertedFrom SalesDocument?  @relation("DocConversion", fields: [convertedFromId], references: [id])
+  partner       Partner?        @relation(fields: [partnerId], references: [id], onDelete: SetNull)
   convertedTo   SalesDocument[] @relation("DocConversion")
 
   @@unique([companyId, docNumber])
@@ -2621,6 +2642,7 @@ model SalesDocument {
   @@index([companyId, businessLine, status])
   @@index([issueDate])
   @@index([customerName])
+  @@index([partnerId])
   @@map("sales_documents")
 }
 
@@ -2713,20 +2735,25 @@ model SalesWhtCertificate {
 }
 
 model SalesDocumentItem {
-  id             String  @id @default(uuid()) @db.Uuid
-  documentId     String  @db.Uuid
-  sortOrder      Int     @default(0)
-  name           String  @db.VarChar(255)
-  description    String? @db.Text
-  quantity       Decimal @default(1) @db.Decimal(12, 2)
-  unitLabel      String  @default("รายการ") @db.VarChar(32)
-  unitPrice      Decimal @default(0) @db.Decimal(12, 2)
-  discountAmount Decimal @default(0) @db.Decimal(12, 2)
-  lineTotal      Decimal @default(0) @db.Decimal(15, 2)
+  id             String   @id @default(uuid()) @db.Uuid
+  documentId     String   @db.Uuid
+  sortOrder      Int      @default(0)
+  name           String   @db.VarChar(255)
+  description    String?  @db.Text
+  quantity       Decimal  @default(1) @db.Decimal(12, 2)
+  unitLabel      String   @default("รายการ") @db.VarChar(32)
+  unitPrice      Decimal  @default(0) @db.Decimal(12, 2)
+  discountAmount Decimal  @default(0) @db.Decimal(12, 2)
+  lineTotal      Decimal  @default(0) @db.Decimal(15, 2)
   /// true = รายการยกเว้น VAT (เช่น ค่าบริการที่ไม่อยู่ในระบบภาษีมูลค่าเพิ่ม)
-  isVatExempt    Boolean @default(false)
+  isVatExempt    Boolean  @default(false)
+  /// สินค้าในคลัง (ร้าน STY) — null สำหรับบรรทัดบริการ/ข้อความอิสระ
+  itemId         String?  @db.Uuid
+  /// ต้นทุนต่อหน่วย ณ เวลาขาย — ใช้คิดกำไรต่อบิล
+  unitCostAtSale Decimal? @db.Decimal(12, 2)
 
-  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document SalesDocument  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  item     InventoryItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
 
   @@index([documentId, sortOrder])
   @@map("sales_document_items")

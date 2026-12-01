@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { Barcode, LoaderCircle, Plus, ScanBarcode, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { Barcode, LoaderCircle, Plus, Printer, ScanBarcode, Trash2 } from 'lucide-react';
 import { formatBaht } from '@/lib/thai';
 import { syncedFrom, TAX_TYPES } from '@/lib/shop';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
@@ -26,7 +27,12 @@ export default function ProductBrowser({ items, total, page, pageSize, q, groupI
 
       <div className="card">
         <div className="card-header flex flex-wrap items-center justify-between gap-2">
-          <h3 className="card-title">รายการสินค้า</h3>
+          <h3 className="card-title flex items-center gap-3">
+            รายการสินค้า
+            <Link href="/products/labels" className="btn btn-ghost btn-sm border border-[var(--color-line)]">
+              <Printer size={14} /> พิมพ์ฉลาก
+            </Link>
+          </h3>
           <div className="flex flex-wrap items-center gap-2">
             <select
               className="select h-9 w-56"
@@ -288,6 +294,9 @@ function ProductDialog({ id, groups, canManage, showCost, onClose }) {
       footer={
         canManage ? (
           <>
+            <Link href={`/products/labels?add=${it.id}`} className="btn btn-ghost btn-sm me-auto">
+              <Printer size={14} /> พิมพ์ฉลาก
+            </Link>
             <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
               ปิด
             </button>
@@ -295,7 +304,11 @@ function ProductDialog({ id, groups, canManage, showCost, onClose }) {
               {busy ? <LoaderCircle size={14} className="animate-spin" /> : null} บันทึก
             </button>
           </>
-        ) : null
+        ) : (
+          <Link href={`/products/labels?add=${it.id}`} className="btn btn-ghost btn-sm">
+            <Printer size={14} /> พิมพ์ฉลาก
+          </Link>
+        )
       }
     >
       <div className="space-y-5">
