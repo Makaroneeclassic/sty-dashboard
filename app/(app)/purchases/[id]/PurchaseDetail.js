@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { ArrowLeft, LoaderCircle, Trash2 } from 'lucide-react';
 import { apiJson } from '@/components/ShopKit';
-import { PURCHASE_STATUS, PURCHASE_PAY_METHODS } from '@/lib/goods-receipt';
+import { PURCHASE_STATUS, PURCHASE_PAY_METHODS, PURCHASE_PAY_LABELS } from '@/lib/goods-receipt';
 
 const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const d = (v) => (v ? new Date(v).toLocaleDateString('th-TH', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -97,7 +97,7 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
           {doc.payments.map((p) => (
             <div key={p.id} className="flex items-center justify-between gap-2 text-sm">
               <span>
-                {d(p.paidAt)} · {PURCHASE_PAY_METHODS[p.method] ?? p.method}
+                {d(p.paidAt)} · {PURCHASE_PAY_LABELS[p.method] ?? p.method}
                 {p.reference ? ` · ${p.reference}` : ''}
               </span>
               <span className="flex items-center gap-2 tnum">

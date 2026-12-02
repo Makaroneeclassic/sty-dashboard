@@ -23,9 +23,9 @@ import { randomUUID } from 'crypto';
 import pg from 'pg';
 import { sslOptions, pgConnectionString } from '../lib/db.js';
 import { openProMaxx } from './lib/promaxx-source.mjs';
+import { bulkUpsert } from './lib/pg-bulk.mjs';
 
 const SOURCE = 'promaxx';
-const CHUNK = 500;
 
 // ---------------------------------------------------------------------------
 // อาร์กิวเมนต์
@@ -86,33 +86,6 @@ const ADDRESS_KIND = { 0: 'billing', 1: 'other', 2: 'other', 3: 'other', 4: 'shi
 // ---------------------------------------------------------------------------
 // เขียนลง PostgreSQL แบบเป็นก้อน
 // ---------------------------------------------------------------------------
-
-/**
- * INSERT … ON CONFLICT (conflict) DO UPDATE SET update… ทีละ CHUNK แถว
- * คืนแถวที่ RETURNING ทั้งหมด (ทั้งที่เพิ่มใหม่และที่อัปเดต)
- */
-async function bulkUpsert(client, table, columns, rows, { conflict, update, returning = ['id'] }) {
-  const out = [];
-  for (let i = 0; i < rows.length; i += CHUNK) {
-    const chunk = rows.slice(i, i + CHUNK);
-    const params = [];
-    const values = chunk.map((row) => {
-      const holders = columns.map((c) => {
-        params.push(row[c] === undefined ? null : row[c]);
-        return `$${params.length}`;
-      });
-      return `(${holders.join(', ')})`;
-    });
-    const q = (c) => `"${c}"`;
-    const sql =
-      `INSERT INTO ${table} (${columns.map(q).join(', ')}) VALUES ${values.join(', ')}\n` +
-      `ON CONFLICT (${conflict.map(q).join(', ')}) DO UPDATE SET ${update.map((c) => `${q(c)} = EXCLUDED.${q(c)}`).join(', ')}\n` +
-      `RETURNING ${returning.map(q).join(', ')}`;
-    const res = await client.query(sql, params);
-    out.push(...res.rows);
-  }
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // อ่านจาก ProMaxx
