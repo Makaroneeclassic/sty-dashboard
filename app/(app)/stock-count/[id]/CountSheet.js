@@ -1,0 +1,325 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import toast from 'react-hot-toast';
+import { ArrowLeft, CircleCheckBig, LoaderCircle, ScanBarcode, Search, Trash2 } from 'lucide-react';
+import useBarcodeScanner from '@/components/useBarcodeScanner';
+import { apiJson } from '@/components/ShopKit';
+import { COUNT_STATUS } from '../StockCountList';
+
+/**
+ * แผ่นนับสต็อก — ยิงบาร์โค้ด 1 ครั้ง = +1 (หรือ +จำนวนต่อการยิงที่ตั้งไว้)
+ *
+ * หลายเครื่องยิงรอบเดียวกันได้ หน้านี้ดึงยอดล่าสุดทุก 10 วินาทีเพื่อให้เห็นของคนอื่น
+ * จำนวนแก้ทับได้ในตาราง (เช่น นับเป็นลังแล้วพิมพ์รวมเอง)
+ */
+const fmt = (n) => Number(n ?? 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+
+export default function CountSheet({ initial, canManage }) {
+  const router = useRouter();
+  const [count, setCount] = useState(initial);
+  const [step, setStep] = useState('');
+  const [last, setLast] = useState(null);
+  const [filter, setFilter] = useState('');
+  const [busy, setBusy] = useState(false);
+  const scanRef = useRef(null);
+  const open = count.status === 'open';
+
+  const reload = useCallback(async () => {
+    try {
+      const d = await apiJson(await fetch(`/api/stock-counts/${count.id}`));
+      setCount(d.count);
+    } catch {
+      /* เน็ตสะดุด — รอบถัดไปค่อยดึงใหม่ */
+    }
+  }, [count.id]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const t = setInterval(reload, 10_000);
+    return () => clearInterval(t);
+  }, [open, reload]);
+
+  const upsertLine = (line) =>
+    setCount((c) => ({ ...c, lines: [line, ...c.lines.filter((l) => l.itemId !== line.itemId)] }));
+
+  async function scan(code) {
+    const text = String(code ?? '').trim();
+    if (!text || !open) return;
+    try {
+      const d = await apiJson(
+        await fetch(`/api/stock-counts/${count.id}/lines`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: text, qty: step || undefined }),
+        })
+      );
+      upsertLine(d.line);
+      setLast({ ...d.line, added: d.added });
+      if (scanRef.current) scanRef.current.value = '';
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+  useBarcodeScanner({ onScan: scan, inputRef: scanRef, enabled: open });
+
+  async function setQty(line, value) {
+    const v = Number(value);
+    if (!Number.isFinite(v) || v < 0 || v === Number(line.countedQty)) return;
+    try {
+      const d = await apiJson(
+        await fetch(`/api/stock-counts/${count.id}/lines`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId: line.itemId, set: v }),
+        })
+      );
+      upsertLine(d.line);
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  async function remove(line) {
+    try {
+      await apiJson(await fetch(`/api/stock-counts/${count.id}/lines?itemId=${line.itemId}`, { method: 'DELETE' }));
+      setCount((c) => ({ ...c, lines: c.lines.filter((l) => l.itemId !== line.itemId) }));
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  const lines = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? count.lines.filter((l) => `${l.item.sku} ${l.item.name}`.toLowerCase().includes(q)) : count.lines;
+  }, [count.lines, filter]);
+
+  const totals = useMemo(() => {
+    let units = 0;
+    let diffItems = 0;
+    for (const l of count.lines) {
+      units += Number(l.countedQty);
+      const base = open ? Number(l.item.quantity) : Number(l.systemQty ?? 0);
+      if (Number(l.countedQty) !== base) diffItems += 1;
+    }
+    return { units, diffItems };
+  }, [count.lines, open]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Link href="/stock-count" className="btn btn-ghost btn-sm px-2" aria-label="กลับ">
+            <ArrowLeft size={16} />
+          </Link>
+          <h1 className="text-xl font-semibold truncate">{count.name}</h1>
+          <span className={`badge ${COUNT_STATUS[count.status]?.tone}`}>{COUNT_STATUS[count.status]?.label}</span>
+        </div>
+        <div className="text-sm text-[var(--color-ink-muted)] tnum">
+          {count.lines.length.toLocaleString('th-TH')} รายการ · รวม {fmt(totals.units)} หน่วย · ต่างจากระบบ {totals.diffItems} รายการ
+        </div>
+      </div>
+
+      {open ? (
+        <div className="card">
+          <div className="card-body space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <ScanBarcode size={20} className="text-[var(--color-brand)] shrink-0" />
+              <input
+                ref={scanRef}
+                autoFocus
+                className="input h-11 flex-1 min-w-[12rem] text-lg tnum"
+                placeholder="ยิงบาร์โค้ดสินค้าที่นับ"
+                autoComplete="off"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.currentTarget.value.trim()) {
+                    e.preventDefault();
+                    scan(e.currentTarget.value);
+                  }
+                }}
+              />
+              <label className="flex items-center gap-1.5 text-sm">
+                ยิงครั้งละ
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  className="input h-10 w-20 text-center tnum"
+                  placeholder="1"
+                  value={step}
+                  onChange={(e) => setStep(e.target.value)}
+                />
+              </label>
+            </div>
+            {last ? (
+              <div className="rounded-lg bg-[var(--color-ok-soft)] px-3 py-2 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-medium truncate">{last.item.name}</div>
+                  <div className="text-xs tnum text-[var(--color-ink-muted)]">
+                    {last.item.sku} · +{fmt(last.added)}
+                  </div>
+                </div>
+                <div className="text-2xl font-bold tnum whitespace-nowrap">
+                  {fmt(last.countedQty)} <span className="text-sm font-normal">{last.item.unit}</span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="card">
+        <div className="card-header flex flex-wrap items-center justify-between gap-2">
+          <h3 className="card-title">รายการที่นับ</h3>
+          <div className="relative w-56">
+            <Search size={14} className="absolute start-2.5 top-1/2 -translate-y-1/2 text-[var(--color-ink-muted)]" />
+            <input className="input h-9 ps-8 w-full" placeholder="ค้นในรอบนับ" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>สินค้า</th>
+                <th className="text-end w-32">นับได้</th>
+                <th className="text-end hidden sm:table-cell">{open ? 'ยอดในระบบ' : 'ยอดก่อนบันทึก'}</th>
+                <th className="text-end hidden sm:table-cell">ส่วนต่าง</th>
+                {open ? <th className="w-10" /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {lines.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="text-center text-[var(--color-ink-muted)] py-8">
+                    {open ? 'ยิงบาร์โค้ดสินค้าเพื่อเริ่มนับ' : 'ไม่มีรายการ'}
+                  </td>
+                </tr>
+              ) : (
+                lines.map((l) => {
+                  const base = open ? Number(l.item.quantity) : Number(l.systemQty ?? 0);
+                  const diff = Number(l.countedQty) - base;
+                  return (
+                    <tr key={l.itemId}>
+                      <td>
+                        <div className="font-medium">{l.item.name}</div>
+                        <div className="text-xs tnum text-[var(--color-ink-muted)]">{l.item.sku}</div>
+                      </td>
+                      <td className="text-end">
+                        {open ? (
+                          <input
+                            key={`${l.itemId}-${l.countedQty}`}
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="input h-8 w-24 ms-auto text-end tnum"
+                            defaultValue={Number(l.countedQty)}
+                            onBlur={(e) => setQty(l, e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                          />
+                        ) : (
+                          <span className="tnum">{fmt(l.countedQty)}</span>
+                        )}
+                        <div className="text-[10px] text-[var(--color-ink-muted)]">{l.item.unit}</div>
+                      </td>
+                      <td className="text-end tnum hidden sm:table-cell text-[var(--color-ink-muted)]">{fmt(base)}</td>
+                      <td className={`text-end tnum hidden sm:table-cell ${diff === 0 ? 'text-[var(--color-ink-muted)]' : diff > 0 ? 'text-[var(--color-ok)]' : 'text-[var(--color-danger)]'}`}>
+                        {diff > 0 ? '+' : ''}
+                        {fmt(diff)}
+                      </td>
+                      {open ? (
+                        <td>
+                          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => remove(l)} aria-label="เอาออก">
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {open && canManage ? (
+        <PostPanel
+          countId={count.id}
+          lineCount={count.lines.length}
+          busy={busy}
+          setBusy={setBusy}
+          onDone={() => {
+            router.refresh();
+            reload();
+          }}
+        />
+      ) : null}
+      {count.status === 'posted' ? (
+        <p className="text-sm text-[var(--color-ink-muted)] flex items-center gap-1.5">
+          <CircleCheckBig size={14} className="text-[var(--color-ok)]" />
+          บันทึกยอดเข้าคลังแล้ว {count.postedAt ? new Date(count.postedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }) : ''}
+          {count.zeroUncounted ? ' · สินค้าที่ไม่ได้นับถูกปรับเป็น 0' : ''}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function PostPanel({ countId, lineCount, busy, setBusy, onDone }) {
+  const [zero, setZero] = useState(false);
+  const [armed, setArmed] = useState(null); // 'post' | 'cancel'
+
+  async function act(kind) {
+    if (armed !== kind) {
+      setArmed(kind);
+      return;
+    }
+    setBusy(true);
+    try {
+      if (kind === 'post') {
+        const r = await apiJson(
+          await fetch(`/api/stock-counts/${countId}/post`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zeroUncounted: zero }) })
+        );
+        toast.success(`บันทึกแล้ว: ปรับยอด ${r.adjusted} รายการ${r.zeroed ? ` · ตั้งเป็น 0 อีก ${r.zeroed} รายการ` : ''}`);
+      } else {
+        await apiJson(await fetch(`/api/stock-counts/${countId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'cancelled' }) }));
+        toast.success('ยกเลิกรอบนับแล้ว');
+      }
+      onDone();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+      setArmed(null);
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-body space-y-3">
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={zero} onChange={(e) => setZero(e.target.checked)} />
+          <span>
+            <b>นับทั้งร้าน</b> — สินค้าที่ไม่ได้ยิงในรอบนี้ให้ถือว่าไม่มีของ (ปรับเป็น 0)
+            <br />
+            <span className="text-xs text-[var(--color-ink-muted)]">ติ๊กตอนนับยอดยกมาครั้งแรก · ไม่ติ๊กถ้านับแค่บางชั้น/บางกลุ่ม</span>
+          </span>
+        </label>
+        <div className="flex flex-wrap justify-between gap-2">
+          <button type="button" className={`btn btn-sm ${armed === 'cancel' ? 'btn-danger' : 'btn-ghost'}`} onClick={() => act('cancel')} disabled={busy}>
+            {armed === 'cancel' ? 'กดอีกครั้งเพื่อยกเลิกรอบนับ' : 'ยกเลิกรอบนับ'}
+          </button>
+          <button type="button" className={`btn ${armed === 'post' ? 'btn-danger' : 'btn-primary'}`} onClick={() => act('post')} disabled={busy || (!lineCount && !zero)}>
+            {busy ? <LoaderCircle size={16} className="animate-spin" /> : <CircleCheckBig size={16} />}
+            {armed === 'post' ? 'ยืนยัน: ปรับยอดคลังตามที่นับ' : 'บันทึกยอดเข้าคลัง'}
+          </button>
+        </div>
+        <p className="text-xs text-[var(--color-ink-muted)]">
+          ระบบอ่านยอดในคลังตอนกดบันทึก — ถ้ามีการขายระหว่างนับ ให้นับช่วงร้านปิด หรือกดบันทึกทันทีที่นับเสร็จ บันทึกแล้วแก้ไม่ได้ (ปรับใหม่ด้วยรอบนับถัดไป)
+        </p>
+      </div>
+    </div>
+  );
+}

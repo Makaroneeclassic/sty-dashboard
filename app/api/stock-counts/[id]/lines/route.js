@@ -1,0 +1,78 @@
+/**
+ * POST   /api/stock-counts/:id/lines — ยิงนับ / แก้จำนวน
+ *   { code, qty? }            ยิงบาร์โค้ด: บวกเพิ่ม qty (ค่าเริ่มต้น = จำนวนต่อการยิงของบาร์โค้ดนั้น)
+ *   { itemId, set }           กรอกจำนวนที่นับได้ทับเลย
+ * DELETE /api/stock-counts/:id/lines?itemId= — เอาบรรทัดออก
+ *
+ * หลายคนยิงพร้อมกันได้: การบวกเพิ่มใช้ increment ในฐานข้อมูล ไม่ใช่อ่าน–บวก–เขียนในแอป
+ * จึงไม่มีการยิงหายเมื่อสองเครื่องยิงสินค้าเดียวกันพร้อมกัน
+ */
+
+import { prisma } from '@/lib/db';
+import { authorize, companyScope } from '@/lib/session';
+import { lookupProduct } from '@/lib/product-lookup';
+import { PRODUCT_TYPE } from '@/lib/shop';
+import { ok, badRequest, notFound, readJson, routeError, isUuid } from '@/lib/json';
+
+const MAX_QTY = 1_000_000;
+
+async function openCount(session, id) {
+  if (!isUuid(id)) return null;
+  return prisma.stockCount.findFirst({ where: { id, companyId: session.companyId, status: 'open' } });
+}
+
+export async function POST(request, { params }) {
+  const { session, response } = await authorize(request, 'stock.count');
+  if (response) return response;
+  const { id } = await params;
+  const body = await readJson(request);
+
+  try {
+    const count = await openCount(session, id);
+    if (!count) return badRequest('รอบนับนี้ปิดแล้วหรือไม่มีอยู่');
+
+    let item;
+    let add = null;
+    let set = null;
+    if (body?.code) {
+      const hit = await lookupProduct(companyScope(session, 'product.view'), body.code);
+      if (!hit) return notFound(`ไม่พบสินค้ารหัส ${String(body.code).trim()}`);
+      item = hit.item;
+      add = body.qty != null && body.qty !== '' ? Number(body.qty) : hit.qtyPerScan;
+      if (!Number.isFinite(add) || add <= 0 || add > MAX_QTY) return badRequest('จำนวนต่อการยิงไม่ถูกต้อง');
+    } else if (isUuid(body?.itemId)) {
+      item = await prisma.inventoryItem.findFirst({ where: { id: body.itemId, companyId: count.companyId, itemType: PRODUCT_TYPE } });
+      if (!item) return notFound('ไม่พบสินค้านี้');
+      set = Number(body.set);
+      if (!Number.isFinite(set) || set < 0 || set > MAX_QTY) return badRequest('จำนวนที่นับได้ต้องเป็นตัวเลข 0 ขึ้นไป');
+    } else {
+      return badRequest('ยิงบาร์โค้ดหรือเลือกสินค้าก่อน');
+    }
+
+    const line = await prisma.stockCountLine.upsert({
+      where: { countId_itemId: { countId: count.id, itemId: item.id } },
+      create: { countId: count.id, itemId: item.id, countedQty: add ?? set, updatedById: session.sub },
+      update: { countedQty: add != null ? { increment: add } : set, updatedById: session.sub },
+      include: { item: { select: { id: true, sku: true, name: true, unit: true, quantity: true } } },
+    });
+    return ok({ line, added: add });
+  } catch (err) {
+    return routeError('[api/stock-counts/:id/lines POST]', err);
+  }
+}
+
+export async function DELETE(request, { params }) {
+  const { session, response } = await authorize(request, 'stock.count');
+  if (response) return response;
+  const { id } = await params;
+  const itemId = new URL(request.url).searchParams.get('itemId');
+  if (!isUuid(itemId)) return badRequest('ไม่ได้ระบุสินค้า');
+  try {
+    const count = await openCount(session, id);
+    if (!count) return badRequest('รอบนับนี้ปิดแล้วหรือไม่มีอยู่');
+    await prisma.stockCountLine.deleteMany({ where: { countId: count.id, itemId } });
+    return ok({ removed: itemId });
+  } catch (err) {
+    return routeError('[api/stock-counts/:id/lines DELETE]', err);
+  }
+}

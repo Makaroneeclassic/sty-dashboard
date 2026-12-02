@@ -226,7 +226,8 @@ export async function POST(request) {
             companyId,
             itemId,
             movement: 'issue',
-            quantity: qty,
+            // ส่วนต่างมีเครื่องหมายตามแบบของคลัง (ของออก = ลบ) — ผลรวมทั้งคอลัมน์ต้องเท่ากับยอดคงเหลือ
+            quantity: -qty,
             unitCostAtMove: it.unitCost,
             reference: saved.docNumber,
             note: `ขาย ${customer.customerName}`.slice(0, 500),
