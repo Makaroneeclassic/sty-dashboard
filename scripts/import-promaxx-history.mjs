@@ -33,7 +33,8 @@ import { connect, bulkUpsert, bulkInsert } from './lib/pg-bulk.mjs';
 const SOURCE = 'promaxx';
 const SALES_TYPES = { ORNM: 'receipt', ORVM: 'receipt_tax_invoice', ORNC: 'invoice', ORVC: 'tax_invoice', XXOS: 'invoice', OOQ: 'quotation' };
 const SALES_CREDIT = new Set(['ORNC', 'ORVC', 'XXOS']);
-const PURCHASE_TYPES = { IRVC: 'credit', IRNC: 'credit', IRVM: 'cash', IRNM: 'cash', IVVS: 'credit' };
+// IVVS = ใบกำกับภาษีซื้อที่มาทีหลังของของที่รับไปแล้วในใบอื่น → tax_only ไม่นับเป็นยอดซื้อ (นับแค่ภาษีซื้อ)
+const PURCHASE_TYPES = { IRVC: 'credit', IRNC: 'credit', IRVM: 'cash', IRNM: 'cash', IVVS: 'tax_only' };
 /** ยอดต่อใบที่เกินนี้ถูกติดหมายเหตุให้ตรวจ — ข้อมูลเดิมมีใบที่พิมพ์จำนวนผิด (เช่น ใบเสนอราคา 253 ล้าน) */
 const SUSPICIOUS_TOTAL = 1_000_000;
 const SUSPICIOUS_NOTE = '⚠ ยอดสูงผิดปกติ — ตรวจสอบกับเอกสารจริง (อาจพิมพ์จำนวนผิดใน ProMaxx)';
@@ -231,7 +232,7 @@ async function main() {
         let status;
         let paid = 0;
         if (t.fcancel) status = 'cancelled';
-        else if (term === 'credit' && prefix !== 'IVVS' && isOpen(date)) status = 'received';
+        else if (term === 'credit' && isOpen(date)) status = 'received';
         else {
           status = 'paid';
           paid = tot.grandTotal;
@@ -254,7 +255,7 @@ async function main() {
             unitCost: Number(d.unitcost) > 0 ? Number(d.unitcost) : null,
           })
         );
-        if (paid > 0) {
+        if (paid > 0 && term !== 'tax_only') {
           purchasePays.push({
             id: randomUUID(), companyId, documentId: id, amount: paid, method: term === 'cash' ? (methodOf(t) === 'card' ? 'transfer' : methodOf(t)) : 'history',
             paidAt: t.trandate, note: term === 'cash' ? 'ประวัติจาก ProMaxx' : 'ประวัติจาก ProMaxx — ไม่มีข้อมูลการจ่ายจริง ถือว่าจ่ายแล้ว',

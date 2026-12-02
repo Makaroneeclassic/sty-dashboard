@@ -1,5 +1,5 @@
 /**
- * GET /api/financial?months=12 — ภาพรวมการเงินทั้งชุด
+ * GET /api/financial?months=12[&end=YYYY-MM] — ภาพรวมการเงินทั้งชุด (end = เดือนสุดท้ายของช่วง ใช้ดูทั้งปี)
  *
  * ใช้สิทธิ์ payroll.view เป็นเกณฑ์ เพราะรายงานนี้รวมยอดเงินเดือนของทั้งบริษัท
  * เข้าไปด้วย ใครเห็นรายงานนี้ก็อนุมานเงินเดือนรวมได้ จึงต้องใช้สิทธิ์ระดับเดียวกัน
@@ -7,14 +7,15 @@
 
 import { authorize } from '@/lib/session';
 import { currentCompanyView } from '@/lib/company-filter';
-import { financialOverview } from '@/lib/financial';
+import { financialOverview, normaliseMonthRange } from '@/lib/financial';
 import { ok, routeError } from '@/lib/json';
 
 export async function GET(request) {
   const { session, response } = await authorize(request, 'payroll.view');
   if (response) return response;
 
-  const months = Math.min(Math.max(Number(new URL(request.url).searchParams.get('months') ?? 12), 3), 36);
+  const sp = new URL(request.url).searchParams;
+  const { months, end } = normaliseMonthRange({ months: sp.get('months') ?? 12, end: sp.get('end') });
 
   try {
     /**
@@ -29,6 +30,7 @@ export async function GET(request) {
 
     const data = await financialOverview(view.where, {
       months,
+      end,
       byCompany: view.companies.length > 1 && !view.companyId,
     });
     return ok(data);

@@ -47,7 +47,7 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
         <div className="card-body grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
           <Info label="ผู้จำหน่าย" value={doc.supplierName} sub={doc.supplierTaxId ? `เลขภาษี ${doc.supplierTaxId}` : null} />
           <Info label="บิลผู้จำหน่าย" value={doc.supplierInvoiceNo ?? '—'} sub={doc.supplierInvoiceDate ? `ลงวันที่ ${d(doc.supplierInvoiceDate)}` : null} />
-          <Info label="วันที่รับของ" value={d(doc.issueDate)} sub={doc.paymentTerm === 'credit' ? `ครบกำหนด ${d(doc.dueDate)}` : 'จ่ายเงินสด'} />
+          <Info label="วันที่รับของ" value={d(doc.issueDate)} sub={doc.paymentTerm === 'credit' ? `ครบกำหนด ${d(doc.dueDate)}` : doc.paymentTerm === 'tax_only' ? 'ใบกำกับภาษีอย่างเดียว (ไม่นับเป็นยอดซื้อ)' : 'จ่ายเงินสด'} />
           <Info label="ยอดตามบิล" value={money(doc.grandTotal)} sub={owe > 0 && !cancelled ? `ค้างจ่าย ${money(owe)}` : VAT_LABEL[doc.vatMode]} />
         </div>
       </div>

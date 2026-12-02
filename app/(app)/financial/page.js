@@ -1,3 +1,4 @@
+import { prisma } from '@/lib/db';
 import { getSession } from '@/lib/session';
 import { currentCompanyView } from '@/lib/company-filter';
 import { financialOverview } from '@/lib/financial';
@@ -23,13 +24,27 @@ export default async function FinancialPage() {
     byCompany: view.companies.length > 1 && !view.companyId,
   });
 
+  /**
+   * ปีที่มีข้อมูล — ให้เลือกดูทั้งปีได้ (รวมประวัติที่ย้ายมาจากโปรแกรมเดิม)
+   * นับเฉพาะปีที่เริ่มแล้ว ปีหน้ายังไม่มีตัวเลขให้ดู
+   */
+  const first = await prisma.salesDocument.findFirst({
+    where: { ...view.where, deletedAt: null },
+    orderBy: { issueDate: 'asc' },
+    select: { issueDate: true },
+  });
+  const thisYear = new Date().getFullYear();
+  const startYear = first?.issueDate ? new Date(first.issueDate).getUTCFullYear() : thisYear;
+  const years = [];
+  for (let y = thisYear; y >= startYear && years.length < 3; y -= 1) years.push(y);
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="ภาพรวมการเงิน"
         description="รายรับ รายจ่าย กำไร ลูกหนี้ และภาระค้างจ่าย — รวมจากทุกโมดูลในระบบ"
       />
-      <FinancialDashboard initial={serialise(data)} />
+      <FinancialDashboard initial={serialise(data)} years={years} />
     </div>
   );
 }

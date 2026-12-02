@@ -2337,7 +2337,8 @@ model PurchaseDocument {
   docNumber           String    @db.VarChar(40)
   /// received | partial | paid | cancelled
   status              String    @default("received") @db.VarChar(20)
-  /// cash = จ่ายทันที · credit = ซื้อเชื่อ (เจ้าหนี้)
+  /// cash = จ่ายทันที · credit = ซื้อเชื่อ (เจ้าหนี้) · tax_only = ใบกำกับภาษีซื้อของที่รับในใบอื่นแล้ว
+  /// (ไม่นับเป็นยอดซื้อ/เจ้าหนี้ซ้ำ นับเฉพาะภาษีซื้อ)
   paymentTerm         String    @default("credit") @db.VarChar(10)
   issueDate           DateTime  @db.Date
   dueDate             DateTime? @db.Date

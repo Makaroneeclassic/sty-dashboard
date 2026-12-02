@@ -22,16 +22,20 @@ import CompanySummary from '../CompanySummary';
  * ช่วงเวลาเปลี่ยนได้ฝั่ง client โดยไม่โหลดหน้าใหม่ เพราะคนดูรายงานมักสลับ
  * 3/6/12 เดือนไปมาเพื่อเทียบ
  */
-export default function FinancialDashboard({ initial }) {
+export default function FinancialDashboard({ initial, years = [] }) {
   const [data, setData] = useState(initial);
   const [months, setMonths] = useState(initial.months);
+  // ปี ค.ศ. ที่เลือกดูทั้งปี — null = ช่วง "N เดือนล่าสุด"
+  const [year, setYear] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  async function changeRange(next) {
+  async function changeRange(next, pickedYear = null) {
     setMonths(next);
+    setYear(pickedYear);
     setLoading(true);
     try {
-      const res = await fetch(`/api/financial?months=${next}`);
+      const qs = pickedYear ? `months=12&end=${pickedYear}-12` : `months=${next}`;
+      const res = await fetch(`/api/financial?${qs}`);
       const body = await res.json();
       if (res.ok) setData(body);
     } finally {
@@ -54,12 +58,27 @@ export default function FinancialDashboard({ initial }) {
               type="button"
               onClick={() => changeRange(m)}
               className={`px-3 py-1.5 text-sm rounded-md ${
-                months === m
+                !year && months === m
                   ? 'bg-[var(--color-brand)] text-white font-medium'
                   : 'text-[var(--color-ink-soft)] hover:bg-[var(--color-surface-muted)]'
               }`}
             >
               {m} เดือน
+            </button>
+          ))}
+          {years.length ? <span className="mx-1 border-s border-[var(--color-line)]" aria-hidden /> : null}
+          {years.map((y) => (
+            <button
+              key={y}
+              type="button"
+              onClick={() => changeRange(12, y)}
+              className={`px-3 py-1.5 text-sm rounded-md ${
+                year === y
+                  ? 'bg-[var(--color-brand)] text-white font-medium'
+                  : 'text-[var(--color-ink-soft)] hover:bg-[var(--color-surface-muted)]'
+              }`}
+            >
+              ปี {y + 543}
             </button>
           ))}
         </div>
@@ -71,7 +90,7 @@ export default function FinancialDashboard({ initial }) {
       {/* ---- KPI ---- */}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         <Kpi
-          label={`รายรับรวม ${months} เดือน`}
+          label={year ? `รายรับรวมปี ${year + 543}` : `รายรับรวม ${months} เดือน`}
           value={summary.revenue}
           change={summary.change.revenue}
           changeLabel="เดือนนี้เทียบเดือนก่อน"
@@ -80,7 +99,7 @@ export default function FinancialDashboard({ initial }) {
           goodWhenUp
         />
         <Kpi
-          label={`รายจ่ายรวม ${months} เดือน`}
+          label={year ? `รายจ่ายรวมปี ${year + 543}` : `รายจ่ายรวม ${months} เดือน`}
           value={summary.expense}
           change={summary.change.expense}
           changeLabel="เดือนนี้เทียบเดือนก่อน"
@@ -130,7 +149,7 @@ export default function FinancialDashboard({ initial }) {
                อยู่ก่อนการแบ่งตามสายธุรกิจ เพราะเป็นการแบ่งที่ผูกกับการยื่นภาษีจริง
                ขึ้นเฉพาะเมื่อมีหลายบริษัทให้เทียบ */}
           {companies ? (
-            <CompanySummary data={companies} periodLabel={`${months} เดือนล่าสุด`} />
+            <CompanySummary data={companies} periodLabel={year ? `ปี ${year + 543}` : `${months} เดือนล่าสุด`} />
           ) : null}
 
           <div className="grid gap-5 lg:grid-cols-2">
@@ -148,14 +167,14 @@ export default function FinancialDashboard({ initial }) {
 
           {/* ---- สัดส่วน ---- */}
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card title={`ค่าใช้จ่ายแยกหมวด (${months} เดือน)`}>
+            <Card title={`ค่าใช้จ่ายแยกหมวด (${year ? `ปี ${year + 543}` : `${months} เดือน`})`}>
               {byCategory.length > 0 ? (
                 <SharePie data={byCategory} />
               ) : (
                 <EmptyState icon="PieChart" title="ยังไม่มีค่าใช้จ่ายบันทึกไว้" />
               )}
             </Card>
-            <Card title={`รายรับแยกตามสายธุรกิจ (${months} เดือน)`}>
+            <Card title={`รายรับแยกตามสายธุรกิจ (${year ? `ปี ${year + 543}` : `${months} เดือน`})`}>
               {byBusiness.length > 0 ? (
                 <SharePie data={byBusiness} />
               ) : (
@@ -242,6 +261,12 @@ export default function FinancialDashboard({ initial }) {
                   <EmptyState icon="CircleCheck" title="ไม่มีรายการค้างจ่าย" />
                 ) : (
                   <ul className="space-y-2.5 text-sm">
+                    <ApRow
+                      label="บิลผู้จำหน่ายค้างจ่าย"
+                      href="/purchases?tab=unpaid"
+                      amount={ap.supplier?.amount ?? 0}
+                      count={ap.supplier?.count ?? 0}
+                    />
                     <ApRow
                       label="ใบเบิกจ่ายรอจ่าย"
                       href="/finance"

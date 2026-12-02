@@ -10,7 +10,7 @@ import { Dialog, Field, SearchBox, ServerPager, apiJson, useQueryUpdater } from 
 
 const EMPTY = { name: '', taxId: '', taxBranch: '', phone: '', mobile: '', email: '', creditDays: '', note: '' };
 
-export default function PartnerBrowser({ partners, total, page, pageSize, q, type, canManage }) {
+export default function PartnerBrowser({ partners, total, page, pageSize, q, type, year, years = [], sort, canManage }) {
   const { update, pending } = useQueryUpdater();
   const [openId, setOpenId] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -31,6 +31,20 @@ export default function PartnerBrowser({ partners, total, page, pageSize, q, typ
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <select className="select h-9 w-36" value={year ?? ''} onChange={(e) => update({ year: e.target.value })} aria-label="ปีของยอดซื้อขาย">
+            <option value="">ยอดทุกปี</option>
+            {years.map((y) => (
+              <option key={y} value={y}>ยอดปี {y + 543}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className={`btn btn-sm ${sort === 'total' ? 'btn-primary' : 'btn-ghost border border-[var(--color-line)]'}`}
+            onClick={() => update({ sort: sort === 'total' ? '' : 'total' })}
+            title="เรียงตามยอดซื้อขายมากไปน้อย"
+          >
+            เรียงตามยอด
+          </button>
           <SearchBox value={q} onSearch={(text) => update({ q: text })} placeholder="ค้นชื่อ รหัส เลขภาษี หรือเบอร์โทร" className="w-64" />
           {canManage ? (
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setCreating(true)}>
@@ -48,13 +62,14 @@ export default function PartnerBrowser({ partners, total, page, pageSize, q, typ
               <th>ชื่อ</th>
               <th className="hidden md:table-cell">เลขผู้เสียภาษี</th>
               <th className="hidden sm:table-cell">โทร</th>
-              <th className="hidden lg:table-cell">ที่อยู่</th>
+              <th className="hidden xl:table-cell">ที่อยู่</th>
+              <th className="text-end">{type === 'supplier' ? 'เราซื้อ' : type === 'customer' ? 'ซื้อจากเรา' : 'ยอดซื้อขาย'}</th>
             </tr>
           </thead>
           <tbody>
             {partners.length === 0 ? (
               <tr>
-                <td colSpan={5} className="text-center text-[var(--color-ink-muted)] py-8">
+                <td colSpan={6} className="text-center text-[var(--color-ink-muted)] py-8">
                   ไม่พบคู่ค้าที่ตรงกับการค้นหา
                 </td>
               </tr>
@@ -71,8 +86,13 @@ export default function PartnerBrowser({ partners, total, page, pageSize, q, typ
                     {p.taxId && p.taxBranch ? ` (${p.taxBranch === '00000' ? 'สนญ.' : p.taxBranch})` : ''}
                   </td>
                   <td className="hidden sm:table-cell tnum text-xs">{[p.phone, p.mobile].filter(Boolean).join(', ') || '—'}</td>
-                  <td className="hidden lg:table-cell text-xs text-[var(--color-ink-muted)] max-w-xs truncate">
+                  <td className="hidden xl:table-cell text-xs text-[var(--color-ink-muted)] max-w-xs truncate">
                     {p.addresses?.[0] ? [p.addresses[0].addressLine, p.addresses[0].province].filter(Boolean).join(' ') : '—'}
+                  </td>
+                  <td className="text-end tnum whitespace-nowrap">
+                    <StatCell stat={p.stats?.sales} />
+                    <StatCell stat={p.stats?.purchases} buy />
+                    {!p.stats?.sales && !p.stats?.purchases ? <span className="text-[var(--color-ink-muted)]">—</span> : null}
                   </td>
                 </tr>
               ))
@@ -84,6 +104,19 @@ export default function PartnerBrowser({ partners, total, page, pageSize, q, typ
 
       {openId ? <PartnerDialog id={openId} canManage={canManage} onClose={() => setOpenId(null)} /> : null}
       {creating ? <CreatePartnerDialog defaultType={type || 'customer'} onClose={() => setCreating(false)} /> : null}
+    </div>
+  );
+}
+
+function StatCell({ stat, buy = false }) {
+  if (!stat) return null;
+  return (
+    <div>
+      <span className={buy ? 'text-[var(--color-violet)]' : ''}>{formatBaht(stat.total, { decimals: 0 })}</span>
+      <div className="text-[10px] text-[var(--color-ink-muted)]">
+        {buy ? 'เราซื้อ ' : ''}
+        {stat.count} ใบ
+      </div>
     </div>
   );
 }
@@ -230,42 +263,7 @@ function PartnerDialog({ id, canManage, onClose }) {
           </dl>
         )}
 
-        <section>
-          <h4 className="text-sm font-semibold mb-2">สินค้าที่เคยซื้อ (ราคาล่าสุด)</h4>
-          {data.lastPrices.length === 0 ? (
-            <p className="text-xs text-[var(--color-ink-muted)]">ยังไม่มีประวัติ</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>สินค้า</th>
-                    <th>วันที่</th>
-                    <th className="text-end">ราคาที่ขาย</th>
-                    <th className="text-end">ราคาหน้าร้าน</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.lastPrices.map((lp) => (
-                    <tr key={lp.id}>
-                      <td>
-                        <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{lp.item.sku}</span>
-                        {lp.item.name}
-                      </td>
-                      <td className="tnum text-xs">
-                        {lp.lastDate ? new Date(lp.lastDate).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' }) : '—'}
-                      </td>
-                      <td className="text-end tnum">{formatBaht(lp.lastPrice)}</td>
-                      <td className="text-end tnum text-[var(--color-ink-muted)]">
-                        {Number(lp.item.salePrice) > 0 ? formatBaht(lp.item.salePrice) : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+        <PartnerStats partnerId={p.id} type={p.type} />
       </div>
     </Dialog>
   );
@@ -339,5 +337,102 @@ function CreatePartnerDialog({ defaultType, onClose }) {
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** ยอดซื้อ/ขายต่อปี และสินค้าที่ซื้อ/ขายกับคู่ค้ารายนี้ */
+function PartnerStats({ partnerId, type }) {
+  const [year, setYear] = useState('');
+  const [data, setData] = useState(null);
+  const [kind, setKind] = useState(type === 'supplier' ? 'purchases' : 'sales');
+
+  useEffect(() => {
+    setData(null);
+    fetch(`/api/partners/${partnerId}/stats${year ? `?year=${year}` : ''}`)
+      .then(apiJson)
+      .then(setData)
+      .catch((err) => toast.error(err.message));
+  }, [partnerId, year]);
+
+  const stat = data?.[kind];
+  const allYears = [...new Set([...(data?.sales?.years ?? []), ...(data?.purchases?.years ?? [])].map((y) => y.year))].sort((a, b) => b - a);
+  const title = kind === 'purchases' ? 'เราซื้อจากร้านนี้' : 'ลูกค้ารายนี้ซื้อจากเรา';
+
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-1">
+          {type === 'both' ? (
+            [['sales', 'ขายให้'], ['purchases', 'ซื้อจาก']].map(([k, label]) => (
+              <button key={k} type="button" className={`btn btn-sm ${kind === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setKind(k)}>
+                {label}
+              </button>
+            ))
+          ) : (
+            <h4 className="text-sm font-semibold">{title}</h4>
+          )}
+        </div>
+        <select className="select h-8 w-32 text-sm" value={year} onChange={(e) => setYear(e.target.value)}>
+          <option value="">ทุกปี</option>
+          {allYears.map((y) => (
+            <option key={y} value={y}>ปี {y + 543}</option>
+          ))}
+        </select>
+      </div>
+
+      {!data ? (
+        <div className="py-6 grid place-items-center"><LoaderCircle className="animate-spin" size={18} /></div>
+      ) : !stat || !stat.years.length ? (
+        <p className="text-xs text-[var(--color-ink-muted)]">ยังไม่มีประวัติ{kind === 'purchases' ? 'การซื้อ' : 'การขาย'}</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            {stat.years.map((y) => (
+              <button
+                key={y.year}
+                type="button"
+                onClick={() => setYear(String(y.year) === year ? '' : String(y.year))}
+                className={`rounded-lg border px-3 py-1.5 text-start ${String(y.year) === year ? 'border-[var(--color-brand)] bg-[var(--color-brand-soft)]' : 'border-[var(--color-line)]'}`}
+              >
+                <div className="text-[10px] text-[var(--color-ink-muted)]">ปี {y.year + 543} · {y.count} ใบ</div>
+                <div className="font-semibold tnum">{formatBaht(y.total, { decimals: 0 })}</div>
+              </button>
+            ))}
+          </div>
+          <div className="text-sm">
+            รวม{year ? `ปี ${Number(year) + 543}` : 'ทุกปี'} <b className="tnum">{formatBaht(stat.total)}</b> จาก {stat.count} ใบ · {stat.items.length} รายการสินค้า
+          </div>
+          <div className="table-wrap max-h-96 overflow-y-auto">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>สินค้า</th>
+                  <th className="text-end">จำนวน</th>
+                  <th className="text-end">ยอดรวม</th>
+                  <th className="text-end hidden sm:table-cell">ราคาล่าสุด</th>
+                  <th className="hidden sm:table-cell">ล่าสุด</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stat.items.map((it, i) => (
+                  <tr key={`${it.itemId ?? it.name}-${i}`}>
+                    <td>
+                      <div>{it.name}</div>
+                      {it.sku ? <div className="text-xs tnum text-[var(--color-ink-muted)]">{it.sku}</div> : null}
+                    </td>
+                    <td className="text-end tnum whitespace-nowrap">{Number(it.qty).toLocaleString('th-TH')} {it.unit}</td>
+                    <td className="text-end tnum">{formatBaht(it.amount, { decimals: 0 })}</td>
+                    <td className="text-end tnum hidden sm:table-cell">{it.lastPrice != null ? formatBaht(it.lastPrice) : '—'}</td>
+                    <td className="tnum text-xs hidden sm:table-cell">
+                      {it.last ? new Date(it.last).toLocaleDateString('th-TH', { timeZone: 'UTC', day: 'numeric', month: 'short', year: '2-digit' }) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
