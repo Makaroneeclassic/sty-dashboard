@@ -1,0 +1,13 @@
+# ไม่ส่งของในเครื่องเข้า image — โดยเฉพาะไฟล์ลับและข้อมูลลูกค้า
+.git
+node_modules
+.next
+.env
+.env.*
+*.bak
+*.fdb
+backups
+uploads
+logs
+*.log
+.DS_Store
