@@ -14,6 +14,7 @@ import { prisma } from '@/lib/db';
 import { authorize, can, crossCompany } from '@/lib/session';
 import { paymentSummary, validatePayment, PAYMENT_KINDS } from '@/lib/sales-timeline';
 import { convertQuotation } from '@/lib/sales-convert';
+import { SALES_ISSUE_VIA_POS, posFromQuotation } from '@/lib/pos';
 import { writeAudit } from '@/lib/audit';
 import { badRequest, created, forbidden, notFound, ok, readJson, routeError } from '@/lib/json';
 
@@ -115,7 +116,9 @@ export async function POST(request, { params }) {
 
       // ---- ออกใบเสร็จให้อัตโนมัติเมื่อรับครบ ----
       let issued = null;
+      // ร้านที่ออกบิลที่ POS: รับเงินครบแล้วไม่ออกใบเสร็จเอง (จะไม่ตัดสต็อก) — บอกให้ไปเปิดบิลใน POS แทน
       const shouldIssue =
+        !SALES_ISSUE_VIA_POS &&
         after.fullyPaid &&
         doc.docType === 'quotation' &&
         doc.convertedTo.length === 0 &&
@@ -125,7 +128,11 @@ export async function POST(request, { params }) {
         issued = await convertQuotation(tx, doc, { userId: session.sub, paidAmount: after.paid });
       }
 
-      return { payment, summary: after, issued };
+      const nextStep =
+        SALES_ISSUE_VIA_POS && doc.docType === 'quotation' && doc.convertedTo.length === 0 && after.fullyPaid
+          ? posFromQuotation(doc.id)
+          : null;
+      return { payment, summary: after, issued, nextStep };
     });
 
     await writeAudit({

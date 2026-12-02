@@ -4,6 +4,9 @@ import { viewingCompanyId } from '@/lib/company-filter';
 import { serialise, isUuid } from '@/lib/json';
 import { formatBaht } from '@/lib/thai';
 import { PageHeader } from '@/components/ui';
+import Link from 'next/link';
+import { SALES_FORM_DOC_TYPES, POS_ONLY_MESSAGE } from '@/lib/pos';
+import { SALES_DOC_TYPES } from '@/lib/tax';
 import SalesForm from './SalesForm';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +18,35 @@ export default async function NewSalesDocPage({ searchParams }) {
   // ใครที่ถือสิทธิ์ "ออกเอกสารขาย" ขอบเขตทุกบริษัท เลือกออกในนามบริษัทไหนก็ได้
   // — คนอื่นได้เฉพาะบริษัทตัวเอง (กติกาเดียวกับที่ POST /api/sales ใช้)
   const canPickCompany = crossCompany(session, 'sales.create');
+
+  /**
+   * ขอชนิดเอกสารที่ร้านนี้ต้องออกที่ POS (ลิงก์เก่า · พิมพ์ URL เอง · บุ๊กมาร์ก)
+   * ไม่เปิดฟอร์มให้กรอกแล้วค่อยโดนปฏิเสธตอนบันทึก — บอกตั้งแต่แรกและพาไปทางที่ถูก
+   */
+  const askedType = sp?.type ?? 'quotation';
+  if (SALES_FORM_DOC_TYPES && !SALES_FORM_DOC_TYPES.includes(askedType)) {
+    const label = SALES_DOC_TYPES[askedType]?.labelTh ?? 'บิลขาย';
+    return (
+      <div className="max-w-2xl">
+        <PageHeader title={`ออก${label}`} />
+        <div className="card">
+          <div className="card-body space-y-4">
+            <p className="text-sm leading-relaxed">
+              {POS_ONLY_MESSAGE} — ขายและออกบิลที่หน้าขายหน้าร้าน ยิงบาร์โค้ดหรือค้นสินค้า แล้วเลือกชนิดบิล
+              (ใบเสร็จ · ใบกำกับภาษี · ขายเชื่อ) ได้ในหน้าเดียว พิมพ์ได้ทั้งสลิปและ A4
+            </p>
+            <p className="text-sm text-[var(--color-ink-muted)]">
+              ถ้าต้องเสนอราคาให้ลูกค้าก่อน ให้ทำใบเสนอราคา แล้วกด &ldquo;เปิดบิลใน POS&rdquo; เมื่อลูกค้าตกลง รายการจะโหลดเข้า POS ให้เอง
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/pos" className="btn btn-primary">ไปหน้าขายหน้าร้าน (POS)</Link>
+              <Link href="/sales/new?type=quotation" className="btn btn-ghost border border-[var(--color-line)]">ทำใบเสนอราคาแทน</Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const companies = await prisma.company.findMany({
     where: canPickCompany ? { isActive: true } : { id: session.companyId },
@@ -34,13 +66,13 @@ export default async function NewSalesDocPage({ searchParams }) {
   return (
     <div className="max-w-6xl">
       <PageHeader
-        title="สร้างเอกสารขาย"
+        title={SALES_FORM_DOC_TYPES ? 'สร้างใบเสนอราคา' : 'สร้างเอกสารขาย'}
         description="เลือกบริษัทที่ออกเอกสาร ระบบจะเติมหัวบริษัท เลขผู้เสียภาษี ที่อยู่ เงื่อนไข และการตั้งค่า VAT ให้อัตโนมัติ"
       />
       <SalesForm
         companies={serialise(companies)}
         defaultCompanyId={defaultCompanyId}
-        defaultType={sp?.type ?? 'quotation'}
+        defaultType={askedType}
         prefill={prefill ? serialise(prefill) : null}
       />
     </div>

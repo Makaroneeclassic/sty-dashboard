@@ -9,7 +9,8 @@
  *   lines: [{ itemId, quantity, unitPrice, discountAmount? }],
  *   discountAmount?: number,                              // ส่วนลดท้ายบิล
  *   payment?: { method: 'cash'|'transfer'|'promptpay'|'card', received?: number, reference? }
- *   note?: string
+ *   note?: string,
+ *   quotationId?: uuid                                   // เปิดบิลจากใบเสนอราคา (หักมัดจำที่รับไว้ · ปิดใบเสนอราคา)
  * }
  *
  * ทุกอย่างอยู่ในทรานแซกชันเดียว: ออกเลขใบ (คำนำหน้าตามข้อมูลบริษัท) → บันทึกบิล + รายการ
@@ -99,6 +100,22 @@ export async function POST(request) {
     const missingItem = lines.find((l) => !byId.has(l.itemId));
     if (missingItem) return badRequest('มีสินค้าในบิลที่ไม่พบหรือถูกลบไปแล้ว — ยิงใหม่อีกครั้ง');
     if (body?.partnerId && !partner) return badRequest('ไม่พบลูกค้าที่เลือก');
+
+    // ---- เปิดบิลจากใบเสนอราคา ---------------------------------------------
+    let quotation = null;
+    if (body?.quotationId) {
+      quotation = isUuid(body.quotationId)
+        ? await prisma.salesDocument.findFirst({
+            where: { id: body.quotationId, companyId, docType: 'quotation', deletedAt: null },
+            include: { convertedTo: { where: { status: { not: 'cancelled' } }, select: { docNumber: true } } },
+          })
+        : null;
+      if (!quotation) return badRequest('ไม่พบใบเสนอราคาที่อ้างถึง');
+      if (quotation.status === 'cancelled') return badRequest(`ใบเสนอราคา ${quotation.docNumber} ถูกยกเลิกแล้ว`);
+      if (quotation.convertedTo.length) {
+        return badRequest(`ใบเสนอราคา ${quotation.docNumber} เปิดบิลไปแล้ว (${quotation.convertedTo[0].docNumber})`);
+      }
+    }
     if (bill.credit && !partner) return badRequest('ขายเชื่อต้องเลือกลูกค้าก่อน');
 
     // ---- ข้อมูลลูกค้าบนบิล (snapshot) -------------------------------------
@@ -142,18 +159,23 @@ export async function POST(request) {
     });
     if (sum.grandTotal <= 0) return badRequest('ยอดสุทธิต้องมากกว่า 0');
 
+    // เงินมัดจำที่รับไว้ที่ใบเสนอราคา — นับเป็นเงินที่ชำระแล้วของบิลนี้ (เงินจริงบันทึกอยู่ที่ใบเสนอราคา)
+    const deposit = quotation ? Math.min(round2(Number(quotation.paidAmount ?? 0)), sum.grandTotal) : 0;
+    const due = round2(sum.grandTotal - deposit);
+
     // ---- การชำระ (บิลเงินสด) -----------------------------------------------
     let method = null;
     let received = null;
     let change = 0;
     if (!bill.credit) {
       method = PAYMENT_METHODS[body?.payment?.method] ? body.payment.method : 'cash';
-      received = method === 'cash' && body?.payment?.received != null && body.payment.received !== '' ? round2(Number(body.payment.received)) : sum.grandTotal;
-      if (!Number.isFinite(received) || received < sum.grandTotal) {
-        return badRequest(`รับเงินไม่พอ — ยอดสุทธิ ${sum.grandTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`);
+      received = method === 'cash' && body?.payment?.received != null && body.payment.received !== '' ? round2(Number(body.payment.received)) : due;
+      if (!Number.isFinite(received) || received < due) {
+        return badRequest(`รับเงินไม่พอ — ต้องรับ ${due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`);
       }
-      change = round2(received - sum.grandTotal);
+      change = round2(received - due);
     }
+    const creditPaid = bill.credit ? deposit : sum.grandTotal;
 
     const now = new Date();
     const issueDate = new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(now)}T00:00:00.000Z`);
@@ -167,7 +189,7 @@ export async function POST(request) {
           companyId,
           docType: bill.docType,
           docNumber,
-          status: bill.credit ? 'sent' : 'paid',
+          status: !bill.credit || creditPaid >= sum.grandTotal ? 'paid' : creditPaid > 0 ? 'partial' : 'sent',
           issueDate,
           dueDate: bill.credit ? new Date(issueDate.getTime() + creditDays * 86_400_000) : null,
           issuerSnapshot: buildIssuerSnapshot(company),
@@ -181,12 +203,13 @@ export async function POST(request) {
           vatAmount: sum.vatAmount,
           grandTotal: sum.grandTotal,
           netPayable: sum.netPayable,
-          paidAmount: bill.credit ? 0 : sum.grandTotal,
+          paidAmount: creditPaid,
           paymentMethod: bill.credit ? 'credit' : method,
           paymentRef: String(body?.payment?.reference ?? '').trim().slice(0, 120) || null,
           paidAt: bill.credit ? null : now,
           notes: company.paymentNote ?? null,
-          internalNotes: note,
+          internalNotes: [note, quotation && deposit > 0 ? `หักมัดจำ ${deposit.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ที่รับไว้ในใบเสนอราคา ${quotation.docNumber}` : null].filter(Boolean).join('\n') || null,
+          convertedFromId: quotation?.id ?? null,
           businessLine: POS_BUSINESS_LINE,
           stockPosted: true,
           createdById: session.sub,
@@ -209,10 +232,24 @@ export async function POST(request) {
         include: { items: { orderBy: { sortOrder: 'asc' } } },
       });
 
-      if (!bill.credit) {
+      if (!bill.credit && due > 0) {
         await tx.salesPayment.create({
-          data: { companyId, documentId: saved.id, kind: 'full', amount: sum.grandTotal, method, reference: saved.paymentRef, paidAt: now, recordedById: session.sub },
+          data: { companyId, documentId: saved.id, kind: deposit > 0 ? 'balance' : 'full', amount: due, method, reference: saved.paymentRef, paidAt: now, recordedById: session.sub },
         });
+      }
+
+      // ปิดใบเสนอราคา — อ่านซ้ำในทรานแซกชันกันสองเครื่องเปิดบิลจากใบเดียวกันพร้อมกัน
+      if (quotation) {
+        const closed = await tx.salesDocument.updateMany({
+          where: { id: quotation.id, status: { notIn: ['cancelled', 'converted'] } },
+          data: { status: 'converted' },
+        });
+        const already = await tx.salesDocument.count({
+          where: { convertedFromId: quotation.id, status: { not: 'cancelled' }, id: { not: saved.id } },
+        });
+        if (!closed.count || already) {
+          throw Object.assign(new Error('x'), { userMessage: `ใบเสนอราคา ${quotation.docNumber} เพิ่งถูกเปิดบิลไปแล้ว — ตรวจที่รายการบิลล่าสุด` });
+        }
       }
 
       // ตัดสต็อก (ส่วนต่างติดลบ) — รวมบรรทัดสินค้าเดียวกันและข้ามสินค้าที่ไม่ตัดสต็อกให้เอง
@@ -249,8 +286,9 @@ export async function POST(request) {
       request,
     });
 
-    return created({ doc, received, change });
+    return created({ doc, received, change, depositApplied: deposit, due });
   } catch (err) {
+    if (err?.userMessage) return badRequest(err.userMessage);
     return routeError('[api/pos/sales POST]', err);
   }
 }

@@ -109,6 +109,10 @@ export default function PaymentPanel({
       if (data.issued) {
         toast.success(`รับครบแล้ว — ออก ${data.issued.docNumber} ให้อัตโนมัติ`);
         router.push(`/sales/${data.issued.id}`);
+      } else if (data.nextStep) {
+        // ร้านที่ออกบิลที่ POS: รับเงินครบที่ใบเสนอราคาแล้ว ต้องไปเปิดบิลใน POS ให้ตัดสต็อก
+        toast.success('รับเงินครบแล้ว — ไปเปิดบิลใน POS ต่อ (หักเงินที่รับไว้ให้อัตโนมัติ)', { duration: 6000 });
+        router.push(data.nextStep);
       } else {
         toast.success(`บันทึกรับเงิน ${formatBaht(Number(form.amount))} แล้ว`);
       }

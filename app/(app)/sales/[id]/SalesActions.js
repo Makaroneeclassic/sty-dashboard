@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { Ban, Check, Copy, FileCheck, FileCode, Link2, Link2Off, LoaderCircle, Mail, PenLine, Receipt, Send, TriangleAlert, X } from 'lucide-react';
+import { Ban, Check, Copy, FileCheck, FileCode, Link2, Link2Off, LoaderCircle, Mail, PenLine, Receipt, Send, ShoppingBasket, TriangleAlert, X } from 'lucide-react';
 import {
   EXEC_SIGNATURE_DOC_TYPES,
   EXEC_SIGNATURE_THRESHOLD,
@@ -14,6 +14,7 @@ import {
 import { SALES_DOC_TYPES, CUSTOMER_SIGN } from '@/lib/tax';
 import { BUSINESS_LINES } from '@/lib/business-line';
 import { formatDateTimeTh } from '@/lib/thai';
+import { SALES_ISSUE_VIA_POS, posFromQuotation } from '@/lib/pos';
 
 /**
  * ปุ่มดำเนินการบนเอกสารขาย
@@ -45,6 +46,9 @@ export default function SalesActions({
   serviceDate = null,
   jobServiceDate = null,
   recognition = null,
+  unlinkedCount = 0,
+  itemCount = 0,
+  canSell = false,
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(null);
@@ -301,7 +305,21 @@ export default function SalesActions({
           </button>
         ) : null}
 
-        {canConvert ? (
+        {/* ร้านที่ออกบิลที่ POS: ใบเสนอราคาเปิดบิลต่อใน POS (ตัดสต็อก) แทนการแปลงตรงนี้ */}
+        {SALES_ISSUE_VIA_POS && isQuotation && canSell && convertedTo.length === 0 && status !== 'cancelled' ? (
+          <span className="inline-flex flex-col">
+            <Link href={posFromQuotation(id)} className="btn btn-primary btn-sm">
+              <ShoppingBasket size={15} /> เปิดบิลใน POS
+            </Link>
+            {unlinkedCount > 0 ? (
+              <span className="text-[11px] text-[var(--color-warn)] mt-1">
+                {unlinkedCount === itemCount ? 'ยังไม่มีรายการที่ผูกสินค้า' : `${unlinkedCount} รายการยังไม่ได้ผูกสินค้า`} — จะต้องยิง/ค้นเพิ่มใน POS
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+
+        {canConvert && !(SALES_ISSUE_VIA_POS && isQuotation) ? (
           <button className="btn btn-primary btn-sm" onClick={convert} disabled={Boolean(busy)}>
             {busy === 'convert' ? <LoaderCircle size={15} className="animate-spin" /> : <Receipt size={15} />}
             แปลงเป็น{vatRegistered ? 'ใบเสร็จ/ใบกำกับภาษี' : 'ใบเสร็จรับเงิน'}
@@ -333,7 +351,7 @@ export default function SalesActions({
 
         {convertedTo.length > 0 ? (
           <span className="text-sm text-[var(--color-ink-soft)]">
-            แปลงเป็น{' '}
+            {SALES_ISSUE_VIA_POS && isQuotation ? 'เปิดบิลแล้ว:' : 'แปลงเป็น'}{' '}
             {convertedTo.map((c) => (
               <Link key={c.id} href={`/sales/${c.id}`} className="text-[var(--color-brand)] ms-1">
                 {c.docNumber}

@@ -11,6 +11,7 @@ import ExportButton from '@/components/ExportButton';
 import DeleteRecordButton from '@/components/DeleteRecordButton';
 import { canDeleteRecords } from '@/lib/record-delete';
 import AiQuotationButton from './AiQuotationButton';
+import { SALES_ISSUE_VIA_POS, POS_ONLY_MESSAGE } from '@/lib/pos';
 
 /** แถวต่อหน้า — แบ่งหน้าฝั่งเซิร์ฟเวอร์ ไม่ดึงทั้งหมดมาตัดบนจอ */
 const PER_PAGE = 25;
@@ -144,12 +145,19 @@ export default async function SalesList({ session, group, title, description, ta
               {/* ผู้ช่วย AI มีเฉพาะใบเสนอราคา — ใบกำกับภาษีต้องตรงกับของจริงเป๊ะ
                   จึงไม่ควรเริ่มจากข้อความที่โมเดลตีความ */}
               {group === 'quotation' && can(session, 'ai.use') ? <AiQuotationButton /> : null}
-              <Link
-                href={`/sales/new?type=${group === 'quotation' ? 'quotation' : 'receipt_tax_invoice'}`}
-                className="btn btn-primary btn-sm"
-              >
-                สร้างเอกสารใหม่
-              </Link>
+              {/* ร้านที่ออกบิลที่ POS: หน้าใบเสร็จพาไป POS ตรง ๆ ไม่เปิดฟอร์มที่ไม่ตัดสต็อก */}
+              {SALES_ISSUE_VIA_POS && group !== 'quotation' ? (
+                <Link href="/pos" className="btn btn-primary btn-sm" title={POS_ONLY_MESSAGE}>
+                  ขายหน้าร้าน (POS)
+                </Link>
+              ) : (
+                <Link
+                  href={`/sales/new?type=${group === 'quotation' ? 'quotation' : 'receipt_tax_invoice'}`}
+                  className="btn btn-primary btn-sm"
+                >
+                  {group === 'quotation' ? 'สร้างใบเสนอราคา' : 'สร้างเอกสารใหม่'}
+                </Link>
+              )}
               </>
             ) : null}
           </span>
@@ -166,7 +174,7 @@ export default async function SalesList({ session, group, title, description, ta
           <>
             <Stat label="ส่งให้ลูกค้าแล้ว" value={countBy.sent ?? 0} sub={formatBaht(sumOf('sent'), { decimals: 0 })} icon="Send" tone="brand" />
             <Stat label="ลูกค้ายืนยันแล้ว" value={countBy.accepted ?? 0} sub={formatBaht(sumOf('accepted'), { decimals: 0 })} icon="FileCheck" tone="ok" />
-            <Stat label="แปลงเป็นใบเสร็จแล้ว" value={countBy.converted ?? 0} sub={formatBaht(sumOf('converted'), { decimals: 0 })} icon="ArrowRightLeft" tone="info" />
+            <Stat label={SALES_ISSUE_VIA_POS ? 'เปิดบิลแล้ว' : 'แปลงเป็นใบเสร็จแล้ว'} value={countBy.converted ?? 0} sub={formatBaht(sumOf('converted'), { decimals: 0 })} icon="ArrowRightLeft" tone="info" />
             {/* ไม่มีการ์ด "มูลค่ารวมทั้งหมด" ของใบเสนอราคาโดยตั้งใจ — ใบเสนอราคาคือ
                 ราคาที่ "เสนอ" ยังไม่ใช่เงินที่เกิดขึ้นจริง การเอามาบวกรวมกันได้ตัวเลข
                 ที่ดูเหมือนรายได้แต่ไม่ใช่ แล้วมีคนเอาไปอ้างต่อ

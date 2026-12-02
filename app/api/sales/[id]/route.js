@@ -16,6 +16,7 @@
 
 import { prisma } from '@/lib/db';
 import { reverseStock } from '@/lib/stock-ledger';
+import { SALES_ISSUE_VIA_POS, POS_ONLY_MESSAGE, posFromQuotation } from '@/lib/pos';
 import { authorize, can, crossCompany } from '@/lib/session';
 import { generateOpaqueToken, sha256 } from '@/lib/auth';
 import { SALES_DOC_TYPES, CUSTOMER_SIGN_TYPES, summariseDocument } from '@/lib/tax';
@@ -35,6 +36,7 @@ import { notify } from '@/lib/notify';
 import { quotationAcceptedFlex } from '@/lib/flex';
 import { writeAudit } from '@/lib/audit';
 import { ok, badRequest, notFound, forbidden, readJson, routeError } from '@/lib/json';
+import { validItemIds } from '@/lib/product-lookup';
 
 const SHARE_TTL_DAYS = 60;
 
@@ -132,6 +134,8 @@ export async function PATCH(request, { params }) {
 
         const before = snapshotDocument(doc, doc.items);
 
+        // รายการที่ผูกกับสินค้า (ใบเสนอราคาที่จะเปิดบิลต่อใน POS) — ตรวจว่าเป็นสินค้าของบริษัทนี้
+        const okItemIds = await validItemIds(doc.companyId, body.items);
         const updated = await prisma.$transaction(async (tx) => {
           await tx.salesDocumentItem.deleteMany({ where: { documentId: id } });
           return tx.salesDocument.update({
@@ -184,6 +188,7 @@ export async function PATCH(request, { params }) {
                   discountAmount: Number(i.discountAmount ?? 0),
                   lineTotal: i.lineTotal,
                   isVatExempt: Boolean(i.isVatExempt),
+                  itemId: okItemIds.has(i.itemId) ? i.itemId : null,
                 })),
               },
             },
@@ -636,6 +641,10 @@ export async function PATCH(request, { params }) {
          */
         if (doc.docType !== 'quotation' && doc.docType !== 'invoice') {
           return badRequest('แปลงได้เฉพาะใบเสนอราคาและใบแจ้งหนี้');
+        }
+        // ใบเสนอราคาต้องเปิดบิลที่ POS เพื่อตัดสต็อก — แปลงตรงนี้ได้ใบเสร็จที่ไม่ตัดสต็อก
+        if (SALES_ISSUE_VIA_POS && doc.docType === 'quotation') {
+          return badRequest(`${POS_ONLY_MESSAGE} — กด "เปิดบิลใน POS" ที่ใบเสนอราคานี้`, { redirect: posFromQuotation(doc.id) });
         }
         if (doc.convertedTo.length > 0) {
           return badRequest(

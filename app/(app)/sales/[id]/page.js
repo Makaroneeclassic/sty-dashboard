@@ -242,6 +242,10 @@ export default async function SalesDetailPage({ params }) {
           internalSignerName={doc.internalSignerName}
           convertedTo={serialise(doc.convertedTo)}
           businessLine={doc.businessLine}
+          // ใบเสนอราคาที่จะเปิดบิลต่อใน POS — นับรายการที่ยังไม่ได้ผูกสินค้า (จะไม่ถูกโหลดเข้า POS)
+          unlinkedCount={doc.items.filter((i) => !i.itemId).length}
+          itemCount={doc.items.length}
+          canSell={can(session, 'pos.sell')}
         />
 
         {/* ---- ติดตามหนี้ — ขึ้นเฉพาะใบที่ยังเก็บเงินไม่ครบ ---- */}

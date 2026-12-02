@@ -26,7 +26,7 @@ export default async function EditSalesDocPage({ params }) {
   const doc = await prisma.salesDocument.findUnique({
     where: { id },
     include: {
-      items: { orderBy: { sortOrder: 'asc' } },
+      items: { orderBy: { sortOrder: 'asc' }, include: { item: { select: { sku: true } } } },
       convertedTo: { select: { id: true } },
     },
   });

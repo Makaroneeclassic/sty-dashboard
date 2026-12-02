@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import {
-  Ban, Banknote, CircleCheckBig, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
+  Ban, Banknote, CircleCheckBig, FileText, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { printHtml } from '@/components/printFrame';
@@ -26,11 +27,21 @@ const AUTO_PRINT_KEY = 'sty.pos.autoPrint';
 const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 let lineSeq = 0;
 
-export default function PosTerminal({ company, cashierName, canCreatePartner, canRefund, canVoid, showCost }) {
-  const [lines, setLines] = useState([]);
-  const [partner, setPartner] = useState(null);
-  const [billType, setBillType] = useState('receipt');
-  const [billDiscount, setBillDiscount] = useState('');
+export default function PosTerminal({ company, cashierName, canCreatePartner, canRefund, canVoid, showCost, fromQuotation = null, quotationNotice = null }) {
+  const router = useRouter();
+  // ใบเสนอราคาที่กำลังเปิดบิล (/pos?quotation=…) — รายการ ลูกค้า ส่วนลด และเงินมัดจำมาจากใบนั้น
+  const [quote, setQuote] = useState(fromQuotation);
+  const [notice, setNotice] = useState(quotationNotice);
+  const [lines, setLines] = useState(() =>
+    (fromQuotation?.lines ?? []).map((l, i) => ({ ...l, key: `q${i}`, lastPrice: null }))
+  );
+  const [partner, setPartner] = useState(fromQuotation?.partner ?? null);
+  const [billType, setBillType] = useState(() =>
+    fromQuotation?.suggestedBill && (POS_BILL_TYPES[fromQuotation.suggestedBill]?.tax ? company.vatRegistered : true)
+      ? fromQuotation.suggestedBill
+      : 'receipt'
+  );
+  const [billDiscount, setBillDiscount] = useState(fromQuotation?.discountAmount ? String(fromQuotation.discountAmount) : '');
   const [method, setMethod] = useState('cash');
   const [received, setReceived] = useState('');
   const [customer, setCustomer] = useState({ name: '', taxId: '', branch: '', address: '' });
@@ -131,15 +142,31 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
       }),
     [lines, billDiscount, chargeVat, company.vatRate]
   );
-  const receivedNum = method === 'cash' && received !== '' ? Number(received) : sum.grandTotal;
-  const change = Math.max(0, Math.round((receivedNum - sum.grandTotal) * 100) / 100);
+  // เงินมัดจำที่รับไว้ที่ใบเสนอราคา หักจากยอดที่ต้องรับตอนนี้
+  const deposit = quote ? Math.min(Number(quote.paidAmount) || 0, sum.grandTotal) : 0;
+  const due = Math.round((sum.grandTotal - deposit) * 100) / 100;
+  const receivedNum = method === 'cash' && received !== '' ? Number(received) : due;
+  const change = Math.max(0, Math.round((receivedNum - due) * 100) / 100);
   const profit = showCost
     ? lines.reduce((s, l) => s + (l.unitCost != null ? l.quantity * (l.unitPrice - l.unitCost) - l.discountAmount : 0), 0) -
       (Number(billDiscount) || 0)
     : null;
 
   // ข้อมูลลูกค้าบนใบกำกับภาษี — ค่าเริ่มต้นจากคู่ค้าที่เลือก
+  // ครั้งแรกที่เปิดจากใบเสนอราคา ใช้ชื่อ/ที่อยู่ที่พิมพ์ไว้บนใบเสนอราคา (ลูกค้าเห็นแบบนั้นมาแล้ว)
+  const quoteCustomerPending = useRef(Boolean(fromQuotation));
   useEffect(() => {
+    if (quoteCustomerPending.current) {
+      quoteCustomerPending.current = false;
+      const c = fromQuotation.customer;
+      setCustomer({
+        name: c.name || partner?.name || '',
+        taxId: c.taxId || partner?.taxId || '',
+        branch: c.branch || partner?.taxBranch || '',
+        address: c.address || partner?.address || '',
+      });
+      return;
+    }
     setCustomer({
       name: partner?.name ?? '',
       taxId: partner?.taxId ?? '',
@@ -154,7 +181,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
   if (lines.some((l) => !(l.unitPrice > 0))) blockers.push('มีรายการที่ยังไม่ใส่ราคา');
   if (bill.credit && !partner) blockers.push('ขายเชื่อต้องเลือกลูกค้า');
   if (missingTax.length) blockers.push(`ใบกำกับภาษีต้องมี ${missingTax.join(' · ')}`);
-  if (!bill.credit && method === 'cash' && received !== '' && receivedNum < sum.grandTotal) blockers.push('รับเงินไม่พอ');
+  if (!bill.credit && method === 'cash' && received !== '' && receivedNum < due) blockers.push('รับเงินไม่พอ');
 
   // ---- ชำระเงิน ---------------------------------------------------------------
   async function checkout() {
@@ -175,11 +202,17 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount })),
             discountAmount: Number(billDiscount) || 0,
             payment: bill.credit ? undefined : { method, received: method === 'cash' ? received : undefined },
+            quotationId: quote?.id ?? undefined,
           }),
         })
       );
-      setResult(data);
-      if (autoPrint) printReceipt(data.doc, { received: data.received, change: data.change });
+      setResult({ ...data, quotation: quote });
+      if (quote) {
+        // ออกบิลจากใบเสนอราคาแล้ว — ล้างลิงก์ใบเสนอราคาออกจาก URL ไม่ให้รีเฟรชแล้วเปิดซ้ำ
+        setQuote(null);
+        router.replace('/pos', { scroll: false });
+      }
+      if (autoPrint) printReceipt(data.doc, { received: data.received, change: data.change, deposit: data.depositApplied });
       setLines([]);
       setBillDiscount('');
       setReceived('');
@@ -226,6 +259,56 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
 
   return (
     <div className="space-y-4">
+      {notice ? (
+        <div className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm ${notice.tone === 'danger' ? 'border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)]' : 'border-[var(--color-warn)]/40 bg-[var(--color-warn-soft)]'}`}>
+          <span>{notice.text}</span>
+          <span className="flex gap-2">
+            {notice.link ? <Link href={notice.link.href} className="btn btn-ghost btn-sm border border-[var(--color-line)]">{notice.link.label}</Link> : null}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setNotice(null); router.replace('/pos', { scroll: false }); }}>ขายแบบปกติ</button>
+          </span>
+        </div>
+      ) : null}
+
+      {quote ? (
+        <div className="rounded-xl border border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)] px-4 py-3 space-y-2 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              กำลังเปิดบิลจากใบเสนอราคา{' '}
+              <Link href={`/sales/${quote.id}`} className="font-semibold underline tnum">{quote.docNumber}</Link>
+              {' '}— ตรวจรายการ แก้จำนวน/ราคาได้ แล้วชำระเงินตามปกติ
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setQuote(null);
+                setLines([]);
+                setPartner(null);
+                setBillDiscount('');
+                router.replace('/pos', { scroll: false });
+              }}
+            >
+              ยกเลิก ไม่เปิดบิลจากใบนี้
+            </button>
+          </div>
+          {quote.paidAmount > 0 ? (
+            <p>รับเงินมัดจำไว้แล้ว <b className="tnum">{money(quote.paidAmount)}</b> บาท — ระบบหักจากยอดที่ต้องรับให้</p>
+          ) : null}
+          {quote.unlinked.length ? (
+            <div className="rounded-lg bg-[var(--color-warn-soft)] px-3 py-2">
+              <b>รายการในใบเสนอราคาที่ยังไม่ได้ผูกสินค้า ({quote.unlinked.length})</b> — ไม่ได้ใส่ในบิลให้ ยิงหรือค้นสินค้าที่ตรงกันเพิ่มเอง:
+              <ul className="mt-1 list-disc ps-5">
+                {quote.unlinked.map((u, i) => (
+                  <li key={i}>
+                    {u.name} <span className="tnum text-[var(--color-ink-muted)]">· {u.quantity} {u.unitLabel} × {money(u.unitPrice)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="grid gap-4 xl:grid-cols-[1fr_24rem]">
         {/* ---------------- ซ้าย: สินค้า ---------------- */}
         <div className="space-y-4 min-w-0">
@@ -399,6 +482,15 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                 <span className="font-semibold">ยอดสุทธิ</span>
                 <span className="text-3xl font-bold tnum">{money(sum.grandTotal)}</span>
               </div>
+              {deposit > 0 ? (
+                <dl className="space-y-1 text-sm tnum">
+                  <Row label="หักเงินมัดจำที่รับไว้" value={`-${money(deposit)}`} />
+                  <div className="flex justify-between font-semibold">
+                    <dt>{bill.credit ? 'ค้างชำระ' : 'ต้องรับเพิ่ม'}</dt>
+                    <dd>{money(due)}</dd>
+                  </div>
+                </dl>
+              ) : null}
 
               {bill.credit ? (
                 <p className="text-xs text-[var(--color-ink-muted)]">
@@ -422,7 +514,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                           min="0"
                           step="0.01"
                           className="input h-10 text-end text-lg tnum"
-                          placeholder={`รับเงิน (ว่าง = พอดี ${money(sum.grandTotal)})`}
+                          placeholder={`รับเงิน (ว่าง = พอดี ${money(due)})`}
                           value={received}
                           onChange={(e) => setReceived(e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && checkout()}
@@ -441,8 +533,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                       {received !== '' ? (
                         <div className="flex justify-between text-lg font-semibold tnum">
                           <span>เงินทอน</span>
-                          <span className={receivedNum < sum.grandTotal ? 'text-[var(--color-danger)]' : ''}>
-                            {receivedNum < sum.grandTotal ? 'ไม่พอ' : money(change)}
+                          <span className={receivedNum < due ? 'text-[var(--color-danger)]' : ''}>
+                            {receivedNum < due ? 'ไม่พอ' : money(change)}
                           </span>
                         </div>
                       ) : null}
@@ -492,10 +584,20 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             <div className="text-xl font-semibold tnum">{result.doc.docNumber}</div>
             <div className="text-sm tnum">ยอด {money(result.doc.grandTotal)}</div>
             {Number(result.change) > 0 ? <div className="text-3xl font-bold tnum">ทอน {money(result.change)}</div> : null}
+            {result.quotation ? (
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                ออกจากใบเสนอราคา{' '}
+                <Link href={`/sales/${result.quotation.id}`} className="underline tnum">{result.quotation.docNumber}</Link>
+                {result.depositApplied > 0 ? ` · หักมัดจำ ${money(result.depositApplied)}` : ''}
+              </p>
+            ) : null}
             <div className="flex gap-2 justify-center pt-2">
-              <button type="button" className="btn btn-secondary" onClick={() => printReceipt(result.doc, { received: result.received, change: result.change })}>
+              <button type="button" className="btn btn-secondary" onClick={() => printReceipt(result.doc, { received: result.received, change: result.change, deposit: result.depositApplied })}>
                 <Printer size={16} /> พิมพ์สลิป
               </button>
+              <a href={`/sales/${result.doc.id}/print`} target="_blank" rel="noreferrer" className="btn btn-secondary" title="พิมพ์เอกสาร A4 สำหรับลูกค้าบริษัท">
+                <FileText size={16} /> A4
+              </a>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -730,9 +832,12 @@ function RecentBills({ docs, onReprint, canRefund, canVoid, onReturn, onChanged 
                             <Ban size={14} />
                           </button>
                         ) : null}
-                        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onReprint(d.id)} title="พิมพ์ซ้ำ" aria-label={`พิมพ์ ${d.docNumber} ซ้ำ`}>
+                        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onReprint(d.id)} title="พิมพ์สลิปซ้ำ" aria-label={`พิมพ์ ${d.docNumber} ซ้ำ`}>
                           <Printer size={14} />
                         </button>
+                        <a href={`/sales/${d.id}/print`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm px-2" title="พิมพ์ A4" aria-label={`พิมพ์ ${d.docNumber} แบบ A4`}>
+                          <FileText size={14} />
+                        </a>
                       </>
                     )}
                   </td>

@@ -2,17 +2,21 @@ import { prisma } from '@/lib/db';
 import { getSession } from '@/lib/session';
 import { can } from '@/lib/rbac';
 import { canSeeCost } from '@/lib/shop';
+import { isUuid } from '@/lib/json';
 import PosTerminal from './PosTerminal';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'ขายหน้าร้าน' };
 
-export default async function PosPage() {
+export default async function PosPage({ searchParams }) {
   const session = await getSession();
+  const sp = await searchParams;
   const company = await prisma.company.findUnique({
     where: { id: session.companyId },
     select: { name: true, vatRegistered: true, vatRate: true, receiptChargesVat: true },
   });
+  const showCost = canSeeCost(session);
+  const quote = await loadQuotation(session, sp?.quotation, showCost);
 
   return (
     <PosTerminal
@@ -26,7 +30,97 @@ export default async function PosPage() {
       canCreatePartner={can(session, 'partner.manage')}
       canRefund={can(session, 'pos.refund')}
       canVoid={can(session, 'sales.void')}
-      showCost={canSeeCost(session)}
+      showCost={showCost}
+      fromQuotation={quote.data}
+      quotationNotice={quote.notice}
     />
   );
+}
+
+/**
+ * ใบเสนอราคาที่จะเปิดบิล — คืน { data } เมื่อเปิดได้ หรือ { notice } บอกเหตุผลที่เปิดไม่ได้
+ * (ไม่พบ · ยกเลิกแล้ว · เปิดบิลไปแล้ว) เพื่อให้หน้า POS แสดงข้อความพร้อมลิงก์ แทนการเงียบ
+ */
+async function loadQuotation(session, id, showCost) {
+  if (!id) return { data: null, notice: null };
+  if (!isUuid(id)) return { data: null, notice: { tone: 'danger', text: 'ลิงก์ใบเสนอราคาไม่ถูกต้อง' } };
+  const q = await prisma.salesDocument.findFirst({
+    where: { id, companyId: session.companyId, docType: 'quotation', deletedAt: null },
+    include: {
+      items: {
+        orderBy: { sortOrder: 'asc' },
+        include: { item: { select: { id: true, sku: true, name: true, unit: true, salePrice: true, unitCost: true, itemType: true, deletedAt: true } } },
+      },
+      convertedTo: { where: { status: { not: 'cancelled' } }, select: { id: true, docNumber: true } },
+      partner: { include: { addresses: { where: { isDefault: true }, take: 1 } } },
+    },
+  });
+  if (!q) return { data: null, notice: { tone: 'danger', text: 'ไม่พบใบเสนอราคานี้' } };
+  const link = { href: `/sales/${q.id}`, label: `ดูใบเสนอราคา ${q.docNumber}` };
+  if (q.status === 'cancelled') {
+    return { data: null, notice: { tone: 'danger', text: `ใบเสนอราคา ${q.docNumber} ถูกยกเลิกแล้ว เปิดบิลไม่ได้`, link } };
+  }
+  if (q.convertedTo.length) {
+    const bill = q.convertedTo[0];
+    return {
+      data: null,
+      notice: {
+        tone: 'warn',
+        text: `ใบเสนอราคา ${q.docNumber} เปิดบิลไปแล้ว (${bill.docNumber}) — ไม่เปิดซ้ำเพื่อกันขายซ้ำ`,
+        link: { href: `/sales/${bill.id}`, label: `ดูบิล ${bill.docNumber}` },
+      },
+    };
+  }
+
+  const lines = [];
+  const unlinked = [];
+  for (const it of q.items) {
+    if (it.item && it.item.itemType === 'product' && !it.item.deletedAt) {
+      lines.push({
+        itemId: it.item.id,
+        sku: it.item.sku,
+        name: it.item.name,
+        unit: it.item.unit,
+        salePrice: Number(it.item.salePrice ?? 0),
+        unitCost: showCost && it.item.unitCost != null ? Number(it.item.unitCost) : null,
+        unitPrice: Number(it.unitPrice),
+        quantity: Number(it.quantity),
+        discountAmount: Number(it.discountAmount ?? 0),
+      });
+    } else {
+      unlinked.push({ name: it.name, quantity: Number(it.quantity), unitLabel: it.unitLabel, unitPrice: Number(it.unitPrice) });
+    }
+  }
+  const addr = q.partner?.addresses?.[0];
+  return {
+    notice: null,
+    data: {
+      id: q.id,
+      docNumber: q.docNumber,
+      paidAmount: Number(q.paidAmount ?? 0),
+      discountAmount: Number(q.discountAmount ?? 0),
+      lines,
+      unlinked,
+      partner: q.partner
+        ? {
+            id: q.partner.id,
+            code: q.partner.code,
+            name: q.partner.name,
+            taxId: q.partner.taxId,
+            taxBranch: q.partner.taxBranch,
+            useLastPrice: q.partner.useLastPrice,
+            creditDays: q.partner.creditDays,
+            address: addr ? [addr.addressLine, addr.province, addr.postalCode].filter(Boolean).join(' ') : '',
+          }
+        : null,
+      customer: {
+        name: q.customerName ?? '',
+        taxId: q.customerTaxId ?? '',
+        branch: q.customerBranch ?? '',
+        address: q.customerAddress ?? '',
+      },
+      // มีเลขผู้เสียภาษี = ลูกค้านิติบุคคล น่าจะต้องการใบกำกับภาษี
+      suggestedBill: q.customerTaxId ? 'receipt_tax_invoice' : 'receipt',
+    },
+  };
 }
