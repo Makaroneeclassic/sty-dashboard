@@ -27,7 +27,7 @@ const TEXT_FIELDS = [
 ];
 
 const BOOL_FIELDS = [
-  'vatRegistered', 'priceIncludesVat', 'numberUsesBuddhistYear', 'socialSecurityEnabled',
+  'vatRegistered', 'priceIncludesVat', 'receiptChargesVat', 'numberUsesBuddhistYear', 'socialSecurityEnabled',
   'lateCheckEnabled', 'geofenceStrict',
 ];
 

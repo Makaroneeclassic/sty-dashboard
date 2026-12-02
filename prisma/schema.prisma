@@ -205,6 +205,9 @@ model Company {
   vatRegistered    Boolean  @default(false) // จดทะเบียนภาษีมูลค่าเพิ่มหรือไม่
   vatRate          Decimal  @default(7) @db.Decimal(5, 2)
   priceIncludesVat Boolean  @default(false) // ราคาที่กรอกรวม VAT แล้วหรือยัง
+  /// ใบเสร็จ/ใบแจ้งหนี้ที่ไม่ได้ออกใบกำกับภาษี (บิลหน้าร้านทั่วไป) คิด VAT รวมในราคาหรือไม่
+  /// true = ถอด VAT ออกมาเป็นภาษีขาย · false = ไม่คิด VAT (แบบที่ร้าน STY ใช้ใน ProMaxx เดิม)
+  receiptChargesVat Boolean  @default(true)
   withholdingRate  Decimal? @db.Decimal(5, 2) // หัก ณ ที่จ่ายเริ่มต้น เช่น 3.00
 
   // ---- เงินทดรองจ่าย ----

@@ -119,15 +119,17 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
   const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   // ---- ยอดรวม ---------------------------------------------------------------
+  // ตรงกับฝั่งเซิร์ฟเวอร์: ใบกำกับภาษีคิด VAT เสมอ · บิลอื่นตามที่ตั้งในข้อมูลบริษัท
+  const chargeVat = company.vatRegistered && (bill.tax || company.receiptChargesVat);
   const sum = useMemo(
     () =>
       summariseDocument({
         items: lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount })),
         discountAmount: Number(billDiscount) || 0,
-        vatMode: company.vatRegistered ? 'inclusive' : 'none',
-        vatRate: company.vatRegistered ? company.vatRate : 0,
+        vatMode: chargeVat ? 'inclusive' : 'none',
+        vatRate: chargeVat ? company.vatRate : 0,
       }),
-    [lines, billDiscount, company.vatRegistered, company.vatRate]
+    [lines, billDiscount, chargeVat, company.vatRate]
   );
   const receivedNum = method === 'cash' && received !== '' ? Number(received) : sum.grandTotal;
   const change = Math.max(0, Math.round((receivedNum - sum.grandTotal) * 100) / 100);
@@ -390,7 +392,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                   <dt>ส่วนลดท้ายบิล</dt>
                   <input type="number" min="0" step="0.01" className="input h-8 w-28 text-end tnum" value={billDiscount} onChange={(e) => setBillDiscount(e.target.value)} />
                 </div>
-                {company.vatRegistered ? <Row label={`มูลค่าสินค้า / VAT ${company.vatRate}%`} value={`${money(sum.vatBase)} / ${money(sum.vatAmount)}`} muted /> : null}
+                {chargeVat ? <Row label={`มูลค่าสินค้า / VAT ${company.vatRate}%`} value={`${money(sum.vatBase)} / ${money(sum.vatAmount)}`} muted /> : company.vatRegistered ? <Row label="บิลนี้ไม่คิด VAT" value="—" muted /> : null}
                 {profit != null && lines.length ? <Row label="กำไรโดยประมาณ" value={money(profit)} muted /> : null}
               </dl>
               <div className="flex items-baseline justify-between border-t border-[var(--color-line)] pt-2">

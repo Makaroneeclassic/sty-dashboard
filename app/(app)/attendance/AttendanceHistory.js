@@ -7,6 +7,9 @@ import MonthPicker from '@/components/MonthPicker';
 import { mapUrlOf, formatDistance, formatMinutes, ATTENDANCE_STATUS } from '@/lib/attendance';
 import { fullNameOf } from '@/lib/employee';
 import { formatDateTh } from '@/lib/thai';
+import { isDisabledPermission } from '@/lib/rbac';
+
+const webCheckIn = !isDisabledPermission('attendance.checkIn');
 
 /**
  * ประวัติการเข้างาน — เลือกเดือนได้ และแบ่งหน้า
@@ -30,7 +33,7 @@ export default function AttendanceHistory({ rows, wide, monthKey, monthLabel, ca
         <EmptyState
           icon="CalendarX"
           title="ยังไม่มีประวัติการเข้างานในเดือนนี้"
-          description="กดปุ่มเช็คอินด้านบนเมื่อถึงที่ทำงาน แล้วรายการจะขึ้นที่นี่ — หรือเลือกดูเดือนอื่นจากช่องด้านบน"
+          description={webCheckIn ? 'กดปุ่มเช็คอินด้านบนเมื่อถึงที่ทำงาน แล้วรายการจะขึ้นที่นี่ — หรือเลือกดูเดือนอื่นจากช่องด้านบน' : 'เวลาจากเครื่องสแกนนิ้วจะขึ้นที่นี่หลังฝ่ายบุคคลนำเข้าไฟล์ — หรือเลือกดูเดือนอื่นจากช่องด้านบน'}
         />
       ) : (
         <div className="table-wrap">

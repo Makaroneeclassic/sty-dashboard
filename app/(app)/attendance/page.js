@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db';
 import { getSession, ownerScope } from '@/lib/session';
 import { applyCompanyView } from '@/lib/company-filter';
-import { can, scopeOf } from '@/lib/rbac';
+import { can, scopeOf, isDisabledPermission } from '@/lib/rbac';
 import { serialise } from '@/lib/json';
 import { canDeleteRecords } from '@/lib/record-delete';
 import { monthRange, summarise, formatMinutes, findOpenShift } from '@/lib/attendance';
@@ -15,7 +15,10 @@ import DeviceImport from './DeviceImport';
 const toISO = (d) => new Date(d).toISOString().slice(0, 10);
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'ลงเวลาเข้างาน' };
+
+/** ลงเวลาผ่านเว็บถูกปิดไว้ใน lib/rbac.js (ร้านใช้เครื่องสแกนนิ้ว) */
+const webCheckIn = !isDisabledPermission('attendance.checkIn');
+export const metadata = { title: 'เวลาเข้างาน' };
 
 /**
  * หน้าลงเวลาเข้างาน
@@ -76,18 +79,19 @@ export default async function AttendancePage({ searchParams }) {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="ลงเวลาเข้างาน"
-        description="กดเช็คอินเมื่อถึงที่ทำงาน ระบบจะบันทึกเวลาพร้อมตำแหน่งที่ตั้ง"
+        title="เวลาเข้างาน"
+        description={webCheckIn ? 'กดเช็คอินเมื่อถึงที่ทำงาน ระบบจะบันทึกเวลาพร้อมตำแหน่งที่ตั้ง' : 'เวลาเข้า–ออกงานจากเครื่องสแกนนิ้ว · สาย · ชั่วโมงทำงาน'}
         actions={<ExportButton type="attendance" params={{ from: toISO(from), to: toISO(new Date(to.getTime() - 1)) }} />}
       />
 
-      {me?.attendanceExempt ? (
+      {webCheckIn && me?.attendanceExempt ? (
         <p className="rounded-lg bg-[var(--color-surface-muted)] px-4 py-3 text-sm">
           บัญชีนี้ถูกตั้งไว้ว่า <strong>ไม่ต้องกดลงเวลาเข้างาน</strong> — จะลงเวลาเองด้านล่างก็ได้ถ้าต้องการ
         </p>
       ) : null}
 
-      <CheckInPanel
+{webCheckIn ? (
+            <CheckInPanel
         today={serialise(todayRow)}
         openShift={serialise(openShift)}
         canCheckIn={can(session, 'attendance.checkIn') && Boolean(session.employeeId)}
@@ -97,6 +101,11 @@ export default async function AttendancePage({ searchParams }) {
             : 'บัญชีนี้ยังไม่ได้ผูกกับข้อมูลพนักงาน — ติดต่อฝ่ายบุคคลเพื่อผูกบัญชีก่อนลงเวลา'
         }
       />
+      ) : (
+        <p className="rounded-lg bg-[var(--color-surface-muted)] px-4 py-3 text-sm">
+          ลงเวลาเข้า–ออกงานด้วย<strong>เครื่องสแกนนิ้ว</strong>ที่ร้าน — ฝ่ายบุคคลนำเข้าข้อมูลจากเครื่องเป็นระยะ เวลาของคุณจะแสดงด้านล่างหลังนำเข้า
+        </p>
+      )}
 
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
         <Stat label={`วันที่มาทำงาน (${monthLabel})`} value={summary.days} icon="CalendarCheck" />

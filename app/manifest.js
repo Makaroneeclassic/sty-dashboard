@@ -10,7 +10,7 @@ export default function manifest() {
   return {
     name: 'ระบบหลังบ้าน Multi-Business',
     short_name: 'หลังบ้าน',
-    description: 'ขายหน้าร้าน · สินค้า · เอกสารขาย · ลงเวลาเข้างาน',
+    description: 'ขายหน้าร้าน · สินค้า · เอกสารขาย · เวลาเข้างาน',
     start_url: '/',
     scope: '/',
     display: 'standalone',
@@ -24,7 +24,7 @@ export default function manifest() {
       { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
     shortcuts: [
-      { name: 'ลงเวลาเข้างาน', short_name: 'ลงเวลา', url: '/attendance' },
+      { name: 'เวลาเข้างาน', short_name: 'เวลางาน', url: '/attendance' },
       { name: 'ขายหน้าร้าน', short_name: 'POS', url: '/pos' },
     ],
   };

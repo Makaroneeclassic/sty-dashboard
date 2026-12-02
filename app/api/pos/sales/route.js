@@ -132,11 +132,13 @@ export async function POST(request) {
         unitCostAtSale: it.unitCost,
       };
     });
+    // บิลที่ไม่ใช่ใบกำกับภาษี คิด VAT ตามที่ตั้งไว้ในข้อมูลบริษัท (receiptChargesVat)
+    const chargeVat = company.vatRegistered && (bill.tax || company.receiptChargesVat !== false);
     const sum = summariseDocument({
       items: docItems,
       discountAmount: Number(body?.discountAmount ?? 0) || 0,
-      vatMode: company.vatRegistered ? 'inclusive' : 'none',
-      vatRate: company.vatRegistered ? Number(company.vatRate ?? 7) : 0,
+      vatMode: chargeVat ? 'inclusive' : 'none',
+      vatRate: chargeVat ? Number(company.vatRate ?? 7) : 0,
     });
     if (sum.grandTotal <= 0) return badRequest('ยอดสุทธิต้องมากกว่า 0');
 

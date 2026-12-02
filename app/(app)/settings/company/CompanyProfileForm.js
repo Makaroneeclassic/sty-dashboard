@@ -430,6 +430,22 @@ export default function CompanyProfileForm({ companies, selectedId, activeTab, o
                     <input
                       type="checkbox"
                       className="w-4 h-4 mt-0.5 accent-[var(--color-brand)]"
+                      checked={form.receiptChargesVat !== false}
+                      onChange={setBool('receiptChargesVat')}
+                    />
+                    <span>
+                      <span className="block text-sm font-medium">ใบเสร็จที่ไม่ได้ออกใบกำกับภาษี คิด VAT</span>
+                      <span className="block text-xs text-[var(--color-ink-soft)] mt-0.5">
+                        ใช้กับบิลหน้าร้าน &ldquo;ใบเสร็จ&rdquo; และ &ldquo;ขายเชื่อ&rdquo; (ไม่ใช่ใบกำกับภาษี) · เปิด = ถอด VAT จากราคาเป็นภาษีขาย ·
+                        ปิด = ไม่คิด VAT ในบิลแบบนี้ — ยืนยันกับผู้ทำบัญชีก่อนเปลี่ยน มีผลกับบิลที่ออกหลังจากนี้เท่านั้น
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-3 p-3 rounded-lg border border-[var(--color-line-strong)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 mt-0.5 accent-[var(--color-brand)]"
                       checked={Boolean(form.priceIncludesVat)}
                       onChange={setBool('priceIncludesVat')}
                     />

@@ -11,7 +11,7 @@ export default async function PosPage() {
   const session = await getSession();
   const company = await prisma.company.findUnique({
     where: { id: session.companyId },
-    select: { name: true, vatRegistered: true, vatRate: true },
+    select: { name: true, vatRegistered: true, vatRate: true, receiptChargesVat: true },
   });
 
   return (
@@ -20,6 +20,7 @@ export default async function PosPage() {
         name: company?.name ?? '',
         vatRegistered: Boolean(company?.vatRegistered),
         vatRate: Number(company?.vatRate ?? 7),
+        receiptChargesVat: company?.receiptChargesVat !== false,
       }}
       cashierName={session.name ?? session.email ?? ''}
       canCreatePartner={can(session, 'partner.manage')}
