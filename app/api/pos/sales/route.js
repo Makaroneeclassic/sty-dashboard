@@ -28,6 +28,7 @@ import { authorize } from '@/lib/session';
 import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2 } from '@/lib/tax';
 import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing } from '@/lib/pos';
 import { PRODUCT_TYPE } from '@/lib/shop';
+import { postStock } from '@/lib/stock-ledger';
 import { writeAudit } from '@/lib/audit';
 import { ok, created, badRequest, forbidden, readJson, routeError, isUuid } from '@/lib/json';
 
@@ -212,32 +213,16 @@ export async function POST(request) {
         });
       }
 
-      // ตัดสต็อก — รวมจำนวนต่อสินค้าก่อน (ยิงสินค้าเดียวกันหลายบรรทัด)
-      const perItem = new Map();
-      for (const l of sum.lines) {
-        const it = byId.get(l.itemId);
-        if (!it.tracksStock) continue;
-        perItem.set(it.id, round2((perItem.get(it.id) ?? 0) + l.quantity));
-      }
-      for (const [itemId, qty] of perItem) {
-        const it = byId.get(itemId);
-        await tx.stockMovement.create({
-          data: {
-            companyId,
-            itemId,
-            movement: 'issue',
-            // ส่วนต่างมีเครื่องหมายตามแบบของคลัง (ของออก = ลบ) — ผลรวมทั้งคอลัมน์ต้องเท่ากับยอดคงเหลือ
-            quantity: -qty,
-            unitCostAtMove: it.unitCost,
-            reference: saved.docNumber,
-            note: `ขาย ${customer.customerName}`.slice(0, 500),
-            createdById: session.sub,
-            sourceDocType: 'sales_document',
-            sourceDocId: saved.id,
-          },
-        });
-        await tx.inventoryItem.update({ where: { id: itemId }, data: { quantity: { decrement: qty } } });
-      }
+      // ตัดสต็อก (ส่วนต่างติดลบ) — รวมบรรทัดสินค้าเดียวกันและข้ามสินค้าที่ไม่ตัดสต็อกให้เอง
+      await postStock(tx, {
+        companyId,
+        sourceDocType: 'sales_document',
+        sourceDocId: saved.id,
+        reference: saved.docNumber,
+        note: `ขาย ${customer.customerName}`.slice(0, 500),
+        createdById: session.sub,
+        lines: sum.lines.map((l) => ({ itemId: l.itemId, delta: -l.quantity, movement: 'issue' })),
+      });
 
       // ราคาล่าสุดต่อลูกค้า — ครั้งหน้าขายลูกค้ารายนี้จะเสนอราคานี้
       if (partner) {

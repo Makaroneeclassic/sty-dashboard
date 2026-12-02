@@ -15,6 +15,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { reverseStock } from '@/lib/stock-ledger';
 import { authorize, can, crossCompany } from '@/lib/session';
 import { generateOpaqueToken, sha256 } from '@/lib/auth';
 import { SALES_DOC_TYPES, CUSTOMER_SIGN_TYPES, summariseDocument } from '@/lib/tax';
@@ -700,14 +701,50 @@ export async function PATCH(request, { params }) {
         }
         if (!body?.reason?.trim()) return badRequest('กรุณาระบุเหตุผลที่ยกเลิก');
 
-        const updated = await prisma.salesDocument.update({
-          where: { id },
-          data: {
-            status: 'cancelled',
-            internalNotes: [doc.internalNotes, `ยกเลิก: ${body.reason.trim()}`].filter(Boolean).join('\n'),
-            shareEnabled: false,
-            shareTokenHash: null,
-          },
+        // บิลที่มีใบลดหนี้ (รับคืนสินค้า) อยู่ — ยกเลิกบิลตรง ๆ จะคืนสต็อกซ้ำกับที่ใบลดหนี้คืนไปแล้ว
+        const activeCredit = await prisma.salesDocument.count({
+          where: { convertedFromId: doc.id, docType: 'credit_note', status: { not: 'cancelled' } },
+        });
+        if (activeCredit) return badRequest('บิลนี้มีใบลดหนี้อยู่ — ยกเลิกใบลดหนี้ก่อน แล้วค่อยยกเลิกบิล');
+
+        // บิลที่ตัดสต็อกไปแล้ว (POS / ใบลดหนี้) ต้องคืนสต็อกในทรานแซกชันเดียวกับการยกเลิก
+        const updated = await prisma.$transaction(async (tx) => {
+          if (doc.stockPosted) {
+            await reverseStock(tx, {
+              companyId: doc.companyId,
+              sourceDocType: 'sales_document',
+              sourceDocId: doc.id,
+              reference: `ยกเลิก ${doc.docNumber}`,
+              note: body.reason.trim().slice(0, 500),
+              createdById: session.sub,
+            });
+          }
+          // ใบลดหนี้ที่ไปหักยอดค้างของบิลขายเชื่อ — เอายอดที่หักไว้ออก
+          if (doc.docType === 'credit_note' && doc.convertedFromId) {
+            const applied = await tx.salesPayment.findMany({
+              where: { documentId: doc.convertedFromId, kind: 'credit_note', reference: doc.docNumber },
+            });
+            if (applied.length) {
+              const total = applied.reduce((n, p) => n + Number(p.amount), 0);
+              await tx.salesPayment.deleteMany({ where: { id: { in: applied.map((p) => p.id) } } });
+              const original = await tx.salesDocument.findUnique({ where: { id: doc.convertedFromId } });
+              const paid = Math.max(0, Math.round((Number(original.paidAmount) - total) * 100) / 100);
+              await tx.salesDocument.update({
+                where: { id: original.id },
+                data: { paidAmount: paid, status: paid <= 0 ? 'sent' : paid < Number(original.grandTotal) ? 'partial' : 'paid' },
+              });
+            }
+          }
+          return tx.salesDocument.update({
+            where: { id },
+            data: {
+              status: 'cancelled',
+              stockPosted: false,
+              internalNotes: [doc.internalNotes, `ยกเลิก: ${body.reason.trim()}`].filter(Boolean).join('\n'),
+              shareEnabled: false,
+              shareTokenHash: null,
+            },
+          });
         });
 
         await writeAudit({

@@ -23,6 +23,8 @@ export default async function PosPage() {
       }}
       cashierName={session.name ?? session.email ?? ''}
       canCreatePartner={can(session, 'partner.manage')}
+      canRefund={can(session, 'pos.refund')}
+      canVoid={can(session, 'sales.void')}
       showCost={canSeeCost(session)}
     />
   );

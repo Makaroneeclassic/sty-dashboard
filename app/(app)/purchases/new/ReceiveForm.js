@@ -1,0 +1,296 @@
+'use client';
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import toast from 'react-hot-toast';
+import { LoaderCircle, PackagePlus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
+import useBarcodeScanner from '@/components/useBarcodeScanner';
+import { Field, apiJson } from '@/components/ShopKit';
+import { summarisePurchase, PURCHASE_PAY_METHODS } from '@/lib/goods-receipt';
+import { useEffect } from 'react';
+
+const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
+let seq = 0;
+
+export default function ReceiveForm({ vatRegistered, vatRate }) {
+  const router = useRouter();
+  const [supplier, setSupplier] = useState(null);
+  const [head, setHead] = useState({ supplierInvoiceNo: '', supplierInvoiceDate: todayIso(), issueDate: todayIso(), paymentTerm: 'credit', vatMode: vatRegistered ? 'exclusive' : 'none', discountAmount: '', note: '', method: 'transfer', reference: '' });
+  const [lines, setLines] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const scanRef = useRef(null);
+  const setH = (k) => (e) => setHead((h) => ({ ...h, [k]: e.target.value }));
+
+  const addItem = useCallback((it) => {
+    setLines((ls) => {
+      const same = ls.find((l) => l.itemId === it.id);
+      if (same) return ls.map((l) => (l === same ? { ...l, quantity: l.quantity + 1 } : l));
+      // ราคาตั้งต้น = ต้นทุนเฉลี่ยล่าสุด (ไม่รวม VAT) — แก้ตามบิลจริง
+      return [...ls, { key: `p${(seq += 1)}`, itemId: it.id, sku: it.sku, name: it.name, unit: it.unit, quantity: 1, unitPrice: it.unitCost != null ? Number(it.unitCost) : 0, discountAmount: 0 }];
+    });
+  }, []);
+
+  const lookup = useCallback(
+    async (code) => {
+      try {
+        const res = await fetch(`/api/products/lookup?code=${encodeURIComponent(String(code).trim())}`);
+        if (res.status === 404) return toast.error(`ไม่พบสินค้ารหัส ${code}`);
+        addItem((await apiJson(res)).item);
+        if (scanRef.current) scanRef.current.value = '';
+      } catch (err) {
+        toast.error(err.message);
+      }
+    },
+    [addItem]
+  );
+  useBarcodeScanner({ onScan: lookup, inputRef: scanRef });
+
+  const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const sum = useMemo(
+    () =>
+      summarisePurchase(
+        { items: lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount })), discountAmount: Number(head.discountAmount) || 0, vatMode: head.vatMode, vatRate: head.vatMode === 'none' ? 0 : vatRate },
+        { vatRecoverable: vatRegistered }
+      ),
+    [lines, head.discountAmount, head.vatMode, vatRate, vatRegistered]
+  );
+
+  async function submit() {
+    if (!supplier) return toast.error('เลือกผู้จำหน่ายก่อน');
+    if (!lines.length) return toast.error('ยังไม่มีสินค้า');
+    setBusy(true);
+    try {
+      const { doc } = await apiJson(
+        await fetch('/api/purchases', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            supplierId: supplier.id,
+            ...head,
+            payment: head.paymentTerm === 'cash' ? { method: head.method, reference: head.reference } : undefined,
+            lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount })),
+          }),
+        })
+      );
+      toast.success(`บันทึก ${doc.docNumber} แล้ว — สต็อกเข้าคลัง`);
+      router.push(`/purchases/${doc.id}`);
+    } catch (err) {
+      toast.error(err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[1fr_22rem]">
+      <div className="space-y-4 min-w-0">
+        <div className="card">
+          <div className="card-body grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="sm:col-span-2 lg:col-span-3">
+              <SupplierPicker value={supplier} onChange={setSupplier} />
+            </div>
+            <Field label="เลขที่บิล/ใบกำกับภาษีผู้จำหน่าย">
+              <input className="input tnum" value={head.supplierInvoiceNo} onChange={setH('supplierInvoiceNo')} placeholder="เว้นว่างถ้าไม่มี" />
+            </Field>
+            <Field label="วันที่ในบิล">
+              <input type="date" className="input" value={head.supplierInvoiceDate} onChange={setH('supplierInvoiceDate')} />
+            </Field>
+            <Field label="วันที่รับของ">
+              <input type="date" className="input" value={head.issueDate} onChange={setH('issueDate')} />
+            </Field>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-body space-y-2">
+            <div className="flex items-center gap-2">
+              <ScanBarcode size={20} className="text-[var(--color-brand)] shrink-0" />
+              <input
+                ref={scanRef}
+                className="input h-11 flex-1 text-lg tnum"
+                placeholder="ยิงบาร์โค้ดสินค้าที่รับ (ยิงซ้ำ = +1)"
+                autoComplete="off"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.currentTarget.value.trim()) {
+                    e.preventDefault();
+                    lookup(e.currentTarget.value);
+                  }
+                }}
+              />
+            </div>
+            <ItemSearch onPick={addItem} />
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>สินค้า</th>
+                  <th className="text-end w-24">จำนวน</th>
+                  <th className="text-end w-32">ราคา/หน่วย</th>
+                  <th className="text-end w-24 hidden md:table-cell">ส่วนลด</th>
+                  <th className="text-end w-28">รวม</th>
+                  <th className="w-10" />
+                </tr>
+              </thead>
+              <tbody>
+                {lines.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center text-[var(--color-ink-muted)] py-8">
+                      ยิงบาร์โค้ดหรือค้นสินค้าตามบิลผู้จำหน่าย
+                    </td>
+                  </tr>
+                ) : (
+                  lines.map((l, i) => (
+                    <tr key={l.key}>
+                      <td>
+                        <div className="font-medium">{l.name}</div>
+                        <div className="text-xs tnum text-[var(--color-ink-muted)]">
+                          {l.sku} · ต้นทุนเข้าคลัง {money(sum.lines[i]?.unitCost)}/{l.unit}
+                        </div>
+                      </td>
+                      <td>
+                        <input type="number" min="0" step="any" className="input h-8 text-end tnum" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: Math.max(0, Number(e.target.value) || 0) })} />
+                      </td>
+                      <td>
+                        <input type="number" min="0" step="0.01" className="input h-8 text-end tnum" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: Math.max(0, Number(e.target.value) || 0) })} />
+                      </td>
+                      <td className="hidden md:table-cell">
+                        <input type="number" min="0" step="0.01" className="input h-8 text-end tnum" value={l.discountAmount || ''} onChange={(e) => setLine(l.key, { discountAmount: Math.max(0, Number(e.target.value) || 0) })} />
+                      </td>
+                      <td className="text-end tnum">{money(l.quantity * l.unitPrice - l.discountAmount)}</td>
+                      <td>
+                        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label="เอาออก">
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <div className="card">
+          <div className="card-body space-y-3">
+            <Field label="ราคาในบิลผู้จำหน่าย">
+              <select className="select" value={head.vatMode} onChange={setH('vatMode')}>
+                <option value="exclusive">ยังไม่รวม VAT (บวก VAT ท้ายบิล)</option>
+                <option value="inclusive">รวม VAT แล้ว</option>
+                <option value="none">ไม่มี VAT (ผู้จำหน่ายไม่จด VAT)</option>
+              </select>
+            </Field>
+            <Field label="ส่วนลดท้ายบิล">
+              <input type="number" min="0" step="0.01" className="input text-end tnum" value={head.discountAmount} onChange={setH('discountAmount')} />
+            </Field>
+            <dl className="space-y-1 text-sm tnum">
+              <div className="flex justify-between"><dt>รวม</dt><dd>{money(sum.subtotal)}</dd></div>
+              {sum.discountAmount ? <div className="flex justify-between"><dt>ส่วนลด</dt><dd>-{money(sum.discountAmount)}</dd></div> : null}
+              {sum.vatAmount ? <div className="flex justify-between text-xs text-[var(--color-ink-muted)]"><dt>ฐานภาษี / VAT {vatRate}%</dt><dd>{money(sum.vatBase)} / {money(sum.vatAmount)}</dd></div> : null}
+            </dl>
+            <div className="flex items-baseline justify-between border-t border-[var(--color-line)] pt-2">
+              <span className="font-semibold">ยอดตามบิล</span>
+              <span className="text-2xl font-bold tnum">{money(sum.grandTotal)}</span>
+            </div>
+            <div className="flex gap-1">
+              {[['credit', 'ซื้อเชื่อ (ค้างจ่าย)'], ['cash', 'จ่ายแล้ว']].map(([k, label]) => (
+                <button key={k} type="button" className={`btn btn-sm flex-1 ${head.paymentTerm === k ? 'btn-primary' : 'btn-ghost border border-[var(--color-line)]'}`} onClick={() => setHead((h) => ({ ...h, paymentTerm: k }))}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {head.paymentTerm === 'cash' ? (
+              <div className="grid grid-cols-2 gap-2">
+                <select className="select h-9" value={head.method} onChange={setH('method')}>
+                  {Object.entries(PURCHASE_PAY_METHODS).map(([k, label]) => (
+                    <option key={k} value={k}>{label}</option>
+                  ))}
+                </select>
+                <input className="input h-9" placeholder="อ้างอิง/เลขเช็ค" value={head.reference} onChange={setH('reference')} />
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--color-ink-muted)]">ครบกำหนดจ่ายตามเครดิตของผู้จำหน่าย ({supplier?.creditDays ?? 30} วัน)</p>
+            )}
+            <textarea className="input min-h-14 text-sm" placeholder="หมายเหตุ" value={head.note} onChange={setH('note')} />
+            <button type="button" className="btn btn-primary w-full h-11" onClick={submit} disabled={busy || !supplier || !lines.length}>
+              {busy ? <LoaderCircle size={16} className="animate-spin" /> : <PackagePlus size={16} />} บันทึกรับสินค้า
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SupplierPicker({ value, onChange }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    const text = q.trim();
+    if (text.length < 2) return setList([]);
+    const t = setTimeout(() => {
+      fetch(`/api/partners?type=supplier&q=${encodeURIComponent(text)}`).then(apiJson).then((d) => setList(d.partners.slice(0, 8))).catch(() => setList([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  if (value) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-line)] px-3 py-2">
+        <div>
+          <div className="font-medium">{value.name}</div>
+          <div className="text-xs tnum text-[var(--color-ink-muted)]">{value.code}{value.taxId ? ` · ${value.taxId}` : ''}</div>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onChange(null)} aria-label="เปลี่ยนผู้จำหน่าย"><X size={14} /></button>
+      </div>
+    );
+  }
+  return (
+    <div className="relative">
+      <Search size={14} className="absolute start-2.5 top-[1.15rem] -translate-y-1/2 text-[var(--color-ink-muted)]" />
+      <input className="input h-9 ps-8 w-full" autoFocus placeholder="ผู้จำหน่าย — พิมพ์ชื่อหรือรหัส SP-" value={q} onChange={(e) => setQ(e.target.value)} />
+      {list.length ? (
+        <ul className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] shadow-lg divide-y divide-[var(--color-line)]">
+          {list.map((p) => (
+            <li key={p.id}>
+              <button type="button" className="w-full text-start px-3 py-2 hover:bg-[var(--color-surface-muted)] text-sm" onClick={() => { onChange(p); setQ(''); }}>
+                <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{p.code}</span>{p.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function ItemSearch({ onPick }) {
+  const [q, setQ] = useState('');
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    const text = q.trim();
+    if (text.length < 2) return setItems([]);
+    const t = setTimeout(() => {
+      fetch(`/api/products?q=${encodeURIComponent(text)}`).then(apiJson).then((d) => setItems(d.items.slice(0, 8))).catch(() => setItems([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <div className="relative">
+      <Search size={14} className="absolute start-2.5 top-[1.15rem] -translate-y-1/2 text-[var(--color-ink-muted)]" />
+      <input className="input h-9 ps-8 w-full" placeholder="หรือค้นด้วยชื่อสินค้า" value={q} onChange={(e) => setQ(e.target.value)} />
+      {items.length ? (
+        <ul className="absolute z-20 mt-1 w-full max-h-80 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] shadow-lg divide-y divide-[var(--color-line)]">
+          {items.map((it) => (
+            <li key={it.id}>
+              <button type="button" className="w-full text-start px-3 py-2 hover:bg-[var(--color-surface-muted)] text-sm" onClick={() => { onPick(it); setQ(''); }}>
+                <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{it.sku}</span>{it.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

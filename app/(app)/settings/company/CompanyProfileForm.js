@@ -470,6 +470,7 @@ export default function CompanyProfileForm({ companies, selectedId, activeTab, o
                 <PrefixField label="ใบแจ้งหนี้" id="c-p2" field="invoicePrefix" form={form} set={set} docType="invoice" />
                 <PrefixField label="ใบเสร็จรับเงิน" id="c-p3" field="receiptPrefix" form={form} set={set} docType="receipt" />
                 <PrefixField label="ใบกำกับภาษี" id="c-p4" field="taxInvoicePrefix" form={form} set={set} docType="tax_invoice" />
+                <PrefixField label="ใบลดหนี้" id="c-p5" field="creditNotePrefix" form={form} set={set} docType="credit_note" />
               </div>
             </div>
           </section>

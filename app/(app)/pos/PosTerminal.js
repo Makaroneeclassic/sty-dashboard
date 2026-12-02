@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import {
-  Banknote, CircleCheckBig, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, UserRound, X,
+  Ban, Banknote, CircleCheckBig, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { printHtml } from '@/components/printFrame';
@@ -26,7 +26,7 @@ const AUTO_PRINT_KEY = 'sty.pos.autoPrint';
 const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 let lineSeq = 0;
 
-export default function PosTerminal({ company, cashierName, canCreatePartner, showCost }) {
+export default function PosTerminal({ company, cashierName, canCreatePartner, canRefund, canVoid, showCost }) {
   const [lines, setLines] = useState([]);
   const [partner, setPartner] = useState(null);
   const [billType, setBillType] = useState('receipt');
@@ -38,6 +38,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, sh
   const [result, setResult] = useState(null);
   const [recent, setRecent] = useState([]);
   const [autoPrint, setAutoPrint] = useState(false);
+  const [returning, setReturning] = useState(null); // บิลที่กำลังรับคืน
   const scanRef = useRef(null);
   const priceRefs = useRef(new Map());
 
@@ -335,7 +336,14 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, sh
             </div>
           </div>
 
-          <RecentBills docs={recent} onReprint={reprint} />
+          <RecentBills
+            docs={recent}
+            onReprint={reprint}
+            canRefund={canRefund}
+            canVoid={canVoid}
+            onReturn={(d) => setReturning(d)}
+            onChanged={loadRecent}
+          />
         </div>
 
         {/* ---------------- ขวา: ลูกค้า + ชำระเงิน ---------------- */}
@@ -461,6 +469,18 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, sh
           </div>
         </div>
       </div>
+
+      {returning ? (
+        <ReturnDialog
+          bill={returning}
+          onClose={() => setReturning(null)}
+          onDone={(data) => {
+            setReturning(null);
+            loadRecent();
+            printReceipt(data.doc);
+          }}
+        />
+      ) : null}
 
       {result ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onClick={() => setResult(null)}>
@@ -622,7 +642,44 @@ function PartnerPicker({ value, onChange, canCreate }) {
   );
 }
 
-function RecentBills({ docs, onReprint }) {
+const DOC_LABEL = {
+  receipt: 'ใบเสร็จ',
+  receipt_tax_invoice: 'ใบกำกับภาษี',
+  invoice: 'ขายเชื่อ',
+  tax_invoice: 'ขายเชื่อ+ใบกำกับ',
+  credit_note: 'ใบลดหนี้',
+};
+
+function RecentBills({ docs, onReprint, canRefund, canVoid, onReturn, onChanged }) {
+  const [voiding, setVoiding] = useState(null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function confirmVoid(d) {
+    if (!reason.trim()) {
+      toast.error('ระบุเหตุผลที่ยกเลิก');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiJson(
+        await fetch(`/api/sales/${d.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cancel', reason }),
+        })
+      );
+      toast.success(`ยกเลิก ${d.docNumber} แล้ว — สต็อกคืนเข้าคลัง`);
+      setVoiding(null);
+      setReason('');
+      onChanged();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!docs.length) return null;
   return (
     <div className="card">
@@ -632,25 +689,189 @@ function RecentBills({ docs, onReprint }) {
       <div className="table-wrap">
         <table className="table">
           <tbody>
-            {docs.map((d) => (
-              <tr key={d.id}>
-                <td className="tnum whitespace-nowrap">
-                  <Link href={`/sales/${d.id}`} className="hover:underline">{d.docNumber}</Link>
-                </td>
-                <td className="text-xs">{d.customerName}</td>
-                <td className="text-xs tnum text-[var(--color-ink-muted)] whitespace-nowrap">
-                  {new Date(d.createdAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })}
-                </td>
-                <td className="text-end tnum">{money(d.grandTotal)}</td>
-                <td className="text-end">
-                  <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onReprint(d.id)} aria-label={`พิมพ์ ${d.docNumber} ซ้ำ`}>
-                    <Printer size={14} />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {docs.map((d) => {
+              const cancelled = d.status === 'cancelled';
+              return (
+                <tr key={d.id} className={cancelled ? 'opacity-50' : ''}>
+                  <td className="tnum whitespace-nowrap">
+                    <Link href={`/sales/${d.id}`} className="hover:underline">{d.docNumber}</Link>
+                    <div className="text-[10px] text-[var(--color-ink-muted)]">
+                      {DOC_LABEL[d.docType] ?? d.docType}
+                      {cancelled ? ' · ยกเลิกแล้ว' : ''}
+                    </div>
+                  </td>
+                  <td className="text-xs">{d.customerName}</td>
+                  <td className="text-xs tnum text-[var(--color-ink-muted)] whitespace-nowrap">
+                    {new Date(d.createdAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })}
+                  </td>
+                  <td className="text-end tnum">{d.docType === 'credit_note' ? '-' : ''}{money(d.grandTotal)}</td>
+                  <td className="text-end whitespace-nowrap">
+                    {voiding === d.id ? (
+                      <span className="inline-flex items-center gap-1">
+                        <input className="input h-8 w-40 text-xs" autoFocus placeholder="เหตุผลที่ยกเลิก" value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && confirmVoid(d)} />
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => confirmVoid(d)} disabled={busy}>
+                          ยืนยัน
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => setVoiding(null)} aria-label="ไม่ยกเลิก">
+                          <X size={14} />
+                        </button>
+                      </span>
+                    ) : (
+                      <>
+                        {canRefund && !cancelled && d.docType !== 'credit_note' ? (
+                          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onReturn(d)} title="รับคืนสินค้า (ใบลดหนี้)" aria-label={`รับคืนสินค้าจาก ${d.docNumber}`}>
+                            <Undo2 size={14} />
+                          </button>
+                        ) : null}
+                        {canVoid && !cancelled ? (
+                          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => { setVoiding(d.id); setReason(''); }} title="ยกเลิกบิล" aria-label={`ยกเลิก ${d.docNumber}`}>
+                            <Ban size={14} />
+                          </button>
+                        ) : null}
+                        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onReprint(d.id)} title="พิมพ์ซ้ำ" aria-label={`พิมพ์ ${d.docNumber} ซ้ำ`}>
+                          <Printer size={14} />
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+function ReturnDialog({ bill, onClose, onDone }) {
+  const [data, setData] = useState(null);
+  const [qty, setQty] = useState({});
+  const [reason, setReason] = useState('');
+  const [method, setMethod] = useState('cash');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch(`/api/pos/sales/${bill.id}/credit-note`)
+      .then(apiJson)
+      .then(setData)
+      .catch((err) => {
+        toast.error(err.message);
+        onClose();
+      });
+  }, [bill.id, onClose]);
+
+  const total = (data?.lines ?? []).reduce((n, l) => n + (Number(qty[l.itemId]) || 0) * l.unitRefund, 0);
+  const owing = data ? Math.max(0, Number(data.doc.grandTotal) - 0) : 0;
+  const isCreditSale = data && (data.doc.docType === 'invoice' || data.doc.docType === 'tax_invoice');
+
+  async function submit() {
+    setBusy(true);
+    try {
+      const res = await apiJson(
+        await fetch(`/api/pos/sales/${bill.id}/credit-note`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reason,
+            refundMethod: method,
+            lines: Object.entries(qty).filter(([, q]) => Number(q) > 0).map(([itemId, q]) => ({ itemId, quantity: Number(q) })),
+          }),
+        })
+      );
+      toast.success(`ออกใบลดหนี้ ${res.doc.docNumber}${res.refund > 0 ? ` · คืนเงิน ${money(res.refund)}` : ''}${res.appliedToOriginal > 0 ? ` · หักยอดค้าง ${money(res.appliedToOriginal)}` : ''}`);
+      onDone(res);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl bg-[var(--color-surface)] shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--color-line)]">
+          <div>
+            <h3 className="font-semibold">รับคืนสินค้า — ออกใบลดหนี้</h3>
+            <p className="text-xs text-[var(--color-ink-muted)] tnum">
+              จากบิล {bill.docNumber} · {bill.customerName}
+            </p>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={onClose} aria-label="ปิด">
+            <X size={16} />
+          </button>
+        </div>
+        {!data ? (
+          <div className="py-10 grid place-items-center">
+            <LoaderCircle className="animate-spin" />
+          </div>
+        ) : (
+          <div className="p-5 space-y-4">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>สินค้า</th>
+                  <th className="text-end">ขาย / คืนแล้ว</th>
+                  <th className="text-end">ราคาคืน/หน่วย</th>
+                  <th className="text-end w-28">คืนครั้งนี้</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.lines.map((l) => (
+                  <tr key={l.itemId}>
+                    <td>
+                      <div className="font-medium">{l.name}</div>
+                      <div className="text-xs tnum text-[var(--color-ink-muted)]">{l.sku}</div>
+                    </td>
+                    <td className="text-end tnum text-xs">
+                      {l.sold} / {l.returned} {l.unitLabel}
+                    </td>
+                    <td className="text-end tnum">{money(l.unitRefund)}</td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        max={l.remaining}
+                        step="any"
+                        disabled={l.remaining <= 0}
+                        className="input h-8 w-24 ms-auto text-end tnum"
+                        value={qty[l.itemId] ?? ''}
+                        placeholder={l.remaining > 0 ? `≤ ${l.remaining}` : 'คืนครบแล้ว'}
+                        onChange={(e) => setQty((q) => ({ ...q, [l.itemId]: e.target.value }))}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <input className="input" placeholder="เหตุผลที่รับคืน เช่น สินค้าผิดรุ่น / ชำรุด" value={reason} onChange={(e) => setReason(e.target.value)} />
+            {!isCreditSale ? (
+              <div className="flex flex-wrap items-center gap-1 text-sm">
+                คืนเงินเป็น
+                {Object.entries(PAYMENT_METHODS).map(([k, label]) => (
+                  <button key={k} type="button" className={`btn btn-sm ${method === k ? 'btn-primary' : 'btn-ghost border border-[var(--color-line)]'}`} onClick={() => setMethod(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--color-ink-muted)]">บิลขายเชื่อ — มูลค่าที่คืนจะหักจากยอดค้างชำระของบิลเดิมก่อน ส่วนที่เกินจะคืนเป็นเงิน</p>
+            )}
+            <div className="flex items-center justify-between border-t border-[var(--color-line)] pt-3">
+              <span className="text-sm">มูลค่าที่คืน</span>
+              <span className="text-2xl font-bold tnum">{money(total)}</span>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-ghost" onClick={onClose}>
+                ปิด
+              </button>
+              <button type="button" className="btn btn-primary" onClick={submit} disabled={busy || total <= 0 || !reason.trim() || owing < 0}>
+                {busy ? <LoaderCircle size={16} className="animate-spin" /> : <Undo2 size={16} />} ออกใบลดหนี้และรับของคืน
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

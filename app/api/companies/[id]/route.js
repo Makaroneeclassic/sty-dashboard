@@ -21,7 +21,7 @@ const TEXT_FIELDS = [
   'name', 'nameEn', 'code', 'legalName', 'taxId', 'branchName', 'branchCode',
   'addressLine', 'subDistrict', 'district', 'province', 'postalCode',
   'phone', 'email', 'website', 'authorizedSigner', 'signerPosition',
-  'quotationPrefix', 'invoicePrefix', 'receiptPrefix', 'taxInvoicePrefix',
+  'quotationPrefix', 'invoicePrefix', 'receiptPrefix', 'taxInvoicePrefix', 'creditNotePrefix',
   'quotationTerms', 'paymentNote', 'bankName', 'bankAccountName', 'bankAccountNo',
   'colorHex', 'logoKey', 'signatureKey',
 ];
