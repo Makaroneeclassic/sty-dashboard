@@ -19,6 +19,7 @@ import { NextResponse } from 'next/server';
 import { jwtVerify } from 'jose';
 import { permissionForPath } from './lib/nav.js';
 import { can, scopeOf } from './lib/rbac.js';
+import { publicUrl } from './lib/public-url.js';
 
 const AUTH_COOKIE = 'office_session';
 // ต้องตรงกับ lib/auth.js (ไฟล์นี้ import lib/auth ไม่ได้ — ใช้ node:crypto)
@@ -111,9 +112,7 @@ async function getSession(request) {
 }
 
 function redirectToLogin(request) {
-  const url = request.nextUrl.clone();
-  url.pathname = '/login';
-  url.search = '';
+  const url = publicUrl(request, '/login');
   if (request.nextUrl.pathname !== '/') {
     url.searchParams.set('next', request.nextUrl.pathname);
   }
@@ -137,9 +136,7 @@ export async function proxy(request) {
      * ธง REFRESH_ATTEMPT_COOKIE กันวนลูปในกรณีที่ต่ออายุแล้วยังตรวจ token ไม่ผ่าน
      */
     if (!request.cookies.get(REFRESH_ATTEMPT_COOKIE)?.value) {
-      const url = request.nextUrl.clone();
-      url.pathname = '/api/auth/refresh';
-      url.search = '';
+      const url = publicUrl(request, '/api/auth/refresh');
       url.searchParams.set('next', `${request.nextUrl.pathname}${request.nextUrl.search}`);
       return NextResponse.redirect(url);
     }
@@ -150,7 +147,7 @@ export async function proxy(request) {
     if (!hasCompanyWideScope(session, permissionForPath(pathname))) {
       return isApi
         ? NextResponse.json({ error: 'ไม่มีสิทธิ์ใช้งานส่วนนี้' }, { status: 403 })
-        : NextResponse.redirect(new URL('/', request.url));
+        : NextResponse.redirect(publicUrl(request, '/'));
     }
   }
 
@@ -166,7 +163,7 @@ export async function proxy(request) {
     // และผู้ตรวจบัญชีที่ดูรอบเงินเดือนของบริษัท) จึงผ่านเมื่อ "มีสักตัว"
     const permissions = permissionForPath(pathname);
     if (permissions?.length && !permissions.some((p) => can(session, p))) {
-      return NextResponse.redirect(new URL('/', request.url));
+      return NextResponse.redirect(publicUrl(request, '/'));
     }
   }
 

@@ -28,6 +28,7 @@ import { permissionMap } from '@/lib/rbac';
 import { writeAudit, clientIp } from '@/lib/audit';
 import { ok, unauthorized, serverError } from '@/lib/json';
 import { NextResponse } from 'next/server';
+import { publicUrl } from '@/lib/public-url';
 
 /**
  * ใช้ token ที่เพิ่งหมุนไปซ้ำได้ภายในกี่วินาที โดยไม่ถือว่าถูกขโมย
@@ -47,11 +48,8 @@ function safeNext(value) {
 export async function GET(request) {
   const next = safeNext(request.nextUrl.searchParams.get('next'));
   const result = await rotate(request);
-  // สร้างจาก nextUrl ไม่ใช่ request.url — หลัง reverse proxy ตัวหลังอาจเป็นโฮสต์ภายใน (localhost)
-  const target = request.nextUrl.clone();
-  const [path, query = ''] = (result.ok ? next : '/login').split('?');
-  target.pathname = path;
-  target.search = query ? `?${query}` : '';
+  // ชี้ไปที่ APP_URL — nextUrl/request.url หลัง Traefik เป็น 0.0.0.0:3010
+  const target = publicUrl(request, result.ok ? next : '/login');
   if (!result.ok && next !== '/') target.searchParams.set('next', next);
   const response = NextResponse.redirect(target);
   if (result.ok) {
