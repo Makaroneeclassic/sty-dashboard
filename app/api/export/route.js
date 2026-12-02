@@ -514,7 +514,10 @@ export async function GET(request) {
   const type = searchParams.get('type') ?? '';
   const dataset = DATASETS[type];
   if (!dataset) {
-    return badRequest(`ไม่รู้จักชุดข้อมูล "${type}" — ที่มีให้: ${Object.keys(DATASETS).join(', ')}`);
+    // บอกเฉพาะชุดที่ผู้เรียกดาวน์โหลดได้จริง — ไม่โชว์ชื่อชุดของโมดูลที่ปิดหรือไม่มีสิทธิ์
+    const { session } = await authorize(request);
+    const allowed = Object.keys(DATASETS).filter((k) => session && can(session, DATASETS[k].permission));
+    return badRequest(`ไม่รู้จักชุดข้อมูล "${type}" — ที่มีให้: ${allowed.join(', ') || '-'}`);
   }
 
   const { session, response } = await authorize(request, dataset.permission);

@@ -100,7 +100,7 @@ export default function ContractCenter({ company, companies, lines, templates, c
 
       {tab === 'issued' ? (
         contracts.length === 0 ? (
-          <EmptyState icon="FileSignature" title="ยังไม่มีสัญญาที่ออก" description="ออกสัญญาได้จากปุ่มในแถวใบงานติดตั้ง (หน้าฟิล์มดอทคอม)" />
+          <EmptyState icon="FileSignature" title="ยังไม่มีสัญญาที่ออก" description="สัญญาที่ออกให้เซ็นจะแสดงที่นี่" />
         ) : (
           <Card bodyClass="card-body p-0">
             <div className="overflow-x-auto">
@@ -240,7 +240,10 @@ function TemplateEditor({ company, spec, template }) {
             </p>
             <p className="flex flex-wrap gap-x-3 gap-y-1">
               ตัวแปร:
-              {Object.entries(CONTRACT_VARS).map(([k, v]) => (
+              {/* เฉพาะตัวแปรที่แบบสัญญานี้ใช้ — สัญญาเซลไม่ต้องเห็นตัวแปรของงานติดตั้ง */}
+              {Object.entries(CONTRACT_VARS)
+                .filter(([k]) => `${spec.body ?? ''}\n${spec.title ?? ''}\n${body}`.includes(`{{${k}}}`))
+                .map(([k, v]) => (
                 <span key={k} title={v}>
                   <code>{`{{${k}}}`}</code> {v}
                 </span>

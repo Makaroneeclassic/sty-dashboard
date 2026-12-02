@@ -25,13 +25,13 @@ export default function LoginPage() {
 
         <div className="max-w-md">
           <h1 className="text-3xl font-bold leading-snug tracking-tight">
-            จัดการทุกบริษัท
+            ร้านค้าและหลังบ้าน
             <br />
             ในที่เดียว
           </h1>
           <p className="mt-4 text-slate-400 leading-relaxed">
-            บุคคล · การเงิน · คลังสินค้า · ฝ่ายตัดต่อ · สถานที่ให้เช่า · เอเจนซี่
-            พร้อมเชื่อมต่อระบบปิ่นโตและรถตู้ที่ใช้งานอยู่แล้ว
+            ขายหน้าร้าน · สินค้าและบาร์โค้ด · ลูกค้า · เอกสารขายและภาษี
+            · พนักงาน ลงเวลา เงินเดือน
           </p>
 
           <ul className="mt-8 space-y-3 text-sm text-slate-300">

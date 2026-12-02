@@ -26,7 +26,7 @@ export default async function CalendarPage() {
     <div>
       <PageHeader
         title="ปฏิทินรวม"
-        description="วันหยุด วันลาของทีม งานประชุม และงานของทุกสายธุรกิจ — หม้อโปรด, thenext vip, งานเช่าสถานที่ — ในมุมมองเดียว"
+        description="วันหยุด วันลาของทีม งานประชุม และนัดหมายต่าง ๆ ในมุมมองเดียว"
       />
       <MonthCalendar
         initialEvents={serialise(events)}

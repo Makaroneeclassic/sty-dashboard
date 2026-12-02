@@ -17,7 +17,7 @@ export async function generateMetadata() {
       default: 'ระบบหลังบ้าน | Multi-Business System',
       template: '%s | ระบบหลังบ้าน',
     },
-    description: 'ระบบหลังบ้านจัดการธุรกิจหลายบริษัท — HR, การเงิน, ฝ่ายตัดต่อ, ปฏิทินและวันลา',
+    description: 'ระบบร้านค้าและหลังบ้าน — ขายหน้าร้าน สินค้า ลูกค้า เอกสารขาย HR และการเงิน',
     ...(version
       ? {
           icons: {

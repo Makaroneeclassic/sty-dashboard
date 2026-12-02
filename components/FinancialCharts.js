@@ -221,7 +221,14 @@ export function HorizontalBars({ data, height = 200, colorKey = 'color', labelKe
 }
 
 /** รายรับแยกตามสายธุรกิจ ซ้อนกันรายเดือน */
+const BUSINESS_SERIES = [
+  { key: 'sales', name: 'เอกสารขาย', fill: '#1D4ED8' },
+  { key: 'van', name: 'รถตู้', fill: '#0891B2' },
+  { key: 'venue', name: 'เช่าสถานที่', fill: '#7C3AED' },
+];
+
 export function BusinessStackChart({ data, height = 240 }) {
+  const series = BUSINESS_SERIES.filter((sr) => sr.key === 'sales' || (data ?? []).some((d) => Number(d[sr.key]) > 0));
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 6, right: 6, left: -14, bottom: 0 }}>
@@ -230,9 +237,10 @@ export function BusinessStackChart({ data, height = 240 }) {
         <YAxis tick={AXIS} axisLine={false} tickLine={false} tickFormatter={formatCompact} width={52} />
         <Tooltip content={<MoneyTooltip />} cursor={{ fill: 'var(--color-surface-muted)' }} />
         <Legend wrapperStyle={{ fontSize: 12 }} iconType="circle" iconSize={8} />
-        <Bar dataKey="sales" stackId="rev" name="เอกสารขาย" fill="#1D4ED8" />
-        <Bar dataKey="van" stackId="rev" name="รถตู้" fill="#0891B2" />
-        <Bar dataKey="venue" stackId="rev" name="เช่าสถานที่" fill="#7C3AED" radius={[3, 3, 0, 0]} />
+        {/* แสดงเฉพาะสายที่มีรายได้จริงในช่วงนี้ — บริษัทที่ไม่ได้ทำธุรกิจนั้นจะไม่เห็นชื่อมันใน legend */}
+        {series.map((sr, i) => (
+          <Bar key={sr.key} dataKey={sr.key} stackId="rev" name={sr.name} fill={sr.fill} radius={i === series.length - 1 ? [3, 3, 0, 0] : undefined} />
+        ))}
       </BarChart>
     </ResponsiveContainer>
   );

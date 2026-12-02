@@ -35,7 +35,14 @@ export default async function ContractsPage({ searchParams }) {
   const company = companies.find((c) => c.id === wanted) ?? companies[0];
 
   const [templates, contracts] = await Promise.all([
-    canManage ? Promise.all(Object.keys(CONTRACT_KINDS).map((k) => templateFor(company.id, k))) : [],
+    // แบบสัญญาของธุรกิจที่ปิดไว้ (เช่น ติดฟิล์ม) ไม่ต้องแสดง
+    canManage
+      ? Promise.all(
+          Object.keys(CONTRACT_KINDS)
+            .filter((k) => CONTRACT_KINDS[k].businessLine === 'sales' || BUSINESS_LINES[CONTRACT_KINDS[k].businessLine])
+            .map((k) => templateFor(company.id, k))
+        )
+      : [],
     prisma.jobContract.findMany({
       where: { companyId: company.id },
       select: {

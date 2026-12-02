@@ -111,7 +111,7 @@ export default function FinancialDashboard({ initial }) {
           <EmptyState
             icon="ChartNoAxesCombined"
             title="ยังไม่มีข้อมูลการเงินในช่วงนี้"
-            description="ตัวเลขจะขึ้นเมื่อมีการรับชำระเงินจากเอกสารขาย ปิดงานทริปรถตู้ จ่ายใบเบิก หรือปิดรอบเงินเดือน"
+            description="ตัวเลขจะขึ้นเมื่อมีการขายสินค้า รับชำระเงินจากเอกสารขาย จ่ายใบเบิก หรือปิดรอบเงินเดือน"
           />
         </Card>
       ) : (

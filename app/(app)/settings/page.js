@@ -15,6 +15,7 @@ import SystemSettingsForm from './SystemSettingsForm';
 import ApprovalPolicyCard from './ApprovalPolicyCard';
 import DeleteRecordsCard from './DeleteRecordsCard';
 import AuditorAccounts from './AuditorAccounts';
+import { isDisabledPermission } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'ตั้งค่าระบบ' };
@@ -198,7 +199,7 @@ export default async function SettingsPage() {
             {departments.map((d) => (
               <li key={d.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
                 <span className="text-sm">{d.name}</span>
-                {d.isVideoTeam ? <span className="badge badge-violet">ฝ่ายตัดต่อ</span> : null}
+                {d.isVideoTeam && !isDisabledPermission('video.view') ? <span className="badge badge-violet">ฝ่ายตัดต่อ</span> : null}
               </li>
             ))}
           </ul>

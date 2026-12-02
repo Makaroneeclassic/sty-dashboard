@@ -5,6 +5,10 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { Building2, Check, LoaderCircle, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { Card, EmptyState } from '@/components/ui';
+import { isDisabledPermission } from '@/lib/rbac';
+
+/** ทีมตัดต่อใช้กับโมดูลวิดีโอเท่านั้น — ปิดโมดูลอยู่ก็ไม่ต้องให้ติ๊ก */
+const VIDEO_ENABLED = !isDisabledPermission('video.view');
 
 /**
  * แผนกของบริษัท
@@ -159,7 +163,7 @@ export default function DepartmentManager({ companyId, canEdit }) {
               <input
                 id="dep-name"
                 className="input"
-                placeholder="เช่น ฝ่ายบุคคล · ฝ่ายตัดต่อ · การเงิน"
+                placeholder="เช่น หน้าร้าน · คลังสินค้า · บัญชี"
                 value={draft.name}
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                 autoFocus
@@ -177,15 +181,17 @@ export default function DepartmentManager({ companyId, canEdit }) {
               />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="w-4 h-4 accent-[var(--color-brand)]"
-              checked={draft.isVideoTeam}
-              onChange={(e) => setDraft((d) => ({ ...d, isVideoTeam: e.target.checked }))}
-            />
-            เป็นทีมตัดต่อ — พนักงานในแผนกนี้อัปโหลดวิดีโอได้โดยไม่ต้องให้สิทธิ์ทีละคน
-          </label>
+          {VIDEO_ENABLED ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="w-4 h-4 accent-[var(--color-brand)]"
+                checked={draft.isVideoTeam}
+                onChange={(e) => setDraft((d) => ({ ...d, isVideoTeam: e.target.checked }))}
+              />
+              เป็นทีมตัดต่อ — พนักงานในแผนกนี้อัปโหลดวิดีโอได้โดยไม่ต้องให้สิทธิ์ทีละคน
+            </label>
+          ) : null}
           <div className="flex justify-end gap-2">
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdding(false)}>
               ยกเลิก
@@ -262,7 +268,7 @@ export default function DepartmentManager({ companyId, canEdit }) {
                       {row.code ? (
                         <span className="text-xs text-[var(--color-ink-muted)] ms-2 font-mono">{row.code}</span>
                       ) : null}
-                      {row.isVideoTeam ? <span className="badge badge-info ms-2">ทีมตัดต่อ</span> : null}
+                      {VIDEO_ENABLED && row.isVideoTeam ? <span className="badge badge-info ms-2">ทีมตัดต่อ</span> : null}
                     </span>
                   </span>
 
@@ -272,6 +278,7 @@ export default function DepartmentManager({ companyId, canEdit }) {
 
                   {canEdit ? (
                     <>
+                      {VIDEO_ENABLED ? (
                       <label className="flex items-center gap-1.5 text-xs" title="พนักงานในแผนกนี้อัปโหลดวิดีโอได้">
                         <input
                           type="checkbox"
@@ -284,6 +291,7 @@ export default function DepartmentManager({ companyId, canEdit }) {
                         />
                         ทีมตัดต่อ
                       </label>
+                      ) : null}
                       <button
                         className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-brand)]"
                         onClick={() => {
