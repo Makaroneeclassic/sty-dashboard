@@ -450,12 +450,25 @@ export default function ChatWorkspace({ models, hasProvider, storeMode, starters
             onChange={(e) => setModel(e.target.value)}
             disabled={busy}
           >
-            {models.map((m) => (
-              <option key={m.id} value={m.id} disabled={!m.available}>
-                {m.label}
-                {m.available ? '' : ' (ยังไม่ได้ตั้งค่า)'}
-              </option>
-            ))}
+            {(() => {
+              const option = (m) => (
+                <option key={m.id} value={m.id} disabled={!m.available}>
+                  {m.label}
+                  {m.available ? '' : ' (ยังไม่ได้ตั้งค่า)'}
+                </option>
+              );
+              const routed = models.filter((m) => m.provider === 'router');
+              if (routed.length === 0) return models.map(option);
+              // แยกกลุ่มให้เห็นว่าตัวไหนวิ่งผ่าน 9router ตัวไหนเรียกผู้ให้บริการตรง
+              return (
+                <>
+                  <optgroup label="9router">{routed.map(option)}</optgroup>
+                  <optgroup label="Grok / Gemini">
+                    {models.filter((m) => m.provider !== 'router').map(option)}
+                  </optgroup>
+                </>
+              );
+            })()}
           </select>
 
           {activeModel?.description ? (

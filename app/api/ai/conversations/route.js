@@ -8,7 +8,7 @@
 
 import { authorize } from '@/lib/session';
 import { listConversations, createConversation, chatStoreMode } from '@/lib/ai/store';
-import { resolveModel } from '@/lib/ai/providers';
+import { getModel } from '@/lib/ai/providers';
 import { ok, created, readJson, serverError } from '@/lib/json';
 
 export async function GET(request) {
@@ -32,7 +32,7 @@ export async function POST(request) {
   if (response) return response;
 
   const body = await readJson(request);
-  const model = resolveModel(body?.model);
+  const model = await getModel(body?.model);
 
   try {
     const conversation = await createConversation({

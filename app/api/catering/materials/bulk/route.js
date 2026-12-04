@@ -94,6 +94,7 @@ async function analyze({ session, companyId, body }) {
   if (usable.length > 0) {
     try {
       const { text, error } = await completeChat({
+        task: 'materials',
         system: buildMatchSystem({ materials, categories }),
         messages: [
           {

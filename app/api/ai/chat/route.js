@@ -18,7 +18,7 @@
 
 import { authorize } from '@/lib/session';
 import { getConversation, addMessage, getMessages, renameConversation } from '@/lib/ai/store';
-import { streamChat, resolveModel, capabilitiesOf } from '@/lib/ai/providers';
+import { streamChat, getModel } from '@/lib/ai/providers';
 import { buildSystemPrompt } from '@/lib/ai/context';
 import { hydrateMessages, keyBelongsTo, parseAttachments } from '@/lib/ai/attachments';
 import { writeAudit } from '@/lib/audit';
@@ -47,10 +47,11 @@ export async function POST(request) {
   const conversation = await getConversation(conversationId, session.sub);
   if (!conversation) return notFound('ไม่พบการสนทนานี้');
 
-  const model = resolveModel(body?.model ?? conversation.model);
+  // getModel (ไม่ใช่ resolveModel) — โมเดลของ 9router เก็บชื่อและความสามารถไว้ในฐานข้อมูล
+  const model = await getModel(body?.model ?? conversation.model);
 
   if (attachments.length > 0) {
-    const capabilities = capabilitiesOf(model.id);
+    const capabilities = model.capabilities ?? { vision: false, files: false, image: false };
     const stray = attachments.find(
       (a) => !keyBelongsTo(a?.key, { companyId: session.companyId, conversationId })
     );
@@ -117,6 +118,8 @@ export async function POST(request) {
           system,
           messages,
           signal: request.signal,
+          // เพดานรายวันและสิทธิ์ราย role ของ 9router ตัดสินจากผู้ใช้คนนี้
+          user: { id: session.sub, role: session.role },
         })) {
           if (chunk.error) {
             failure = chunk.error;

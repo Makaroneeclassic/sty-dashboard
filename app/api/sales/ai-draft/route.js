@@ -11,7 +11,8 @@
 import { prisma } from '@/lib/db';
 import { authorize, crossCompany } from '@/lib/session';
 import { can } from '@/lib/rbac';
-import { completeChat, resolveModel } from '@/lib/ai/providers';
+import { completeChat, getModel } from '@/lib/ai/providers';
+import { taskModel } from '@/lib/ai/router';
 import { AI_DRAFT_DOC_TYPES, buildSystem, parseDraft, draftWarnings } from '@/lib/ai/quotation';
 import { defaultVatFor } from '@/lib/tax';
 import { detectBusinessLine } from '@/lib/business-line';
@@ -58,7 +59,8 @@ export async function POST(request) {
     });
 
     const own = companies.find((c) => c.id === session.companyId) ?? companies[0];
-    const model = resolveModel(body?.model);
+    // ไม่ได้เลือกโมเดลมา → ใช้โมเดลของงานร่างใบเสนอราคาบน 9router ถ้าตั้งไว้
+    const model = await getModel(body?.model || (await taskModel('quotation')) || undefined);
 
     const result = await completeChat({
       model: model.id,

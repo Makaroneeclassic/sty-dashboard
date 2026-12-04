@@ -17,7 +17,8 @@ export const metadata = { title: 'AI Assistant' };
 export default async function AiPage() {
   const session = await getSession();
   const [models, providers, storeMode] = await Promise.all([
-    availableModels(),
+    // กรองโมเดลของ 9router ที่จำกัด role ไว้
+    availableModels(session.role),
     aiConfigured(),
     chatStoreMode(),
   ]);

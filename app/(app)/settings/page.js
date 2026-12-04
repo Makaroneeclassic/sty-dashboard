@@ -12,6 +12,8 @@ import { readPublic, recordDeleteEnabled } from '@/lib/settings';
 import { serialise } from '@/lib/json';
 import { PageHeader, Card, StatusBadge } from '@/components/ui';
 import SystemSettingsForm from './SystemSettingsForm';
+import RouterSettingsCard from './RouterSettingsCard';
+import { routerAdminState } from '@/lib/ai/router';
 import ApprovalPolicyCard from './ApprovalPolicyCard';
 import DeleteRecordsCard from './DeleteRecordsCard';
 import AuditorAccounts from './AuditorAccounts';
@@ -35,6 +37,7 @@ export default async function SettingsPage() {
     stats,
     lineReady,
     deleteEnabled,
+    routerState,
   ] = await Promise.all([
       prisma.company.findMany({
         where: session.role === 'management' || session.role === 'owner' ? {} : { id: session.companyId },
@@ -61,6 +64,7 @@ export default async function SettingsPage() {
       canManageSystem ? chatStats() : Promise.resolve(null),
       lineEnabled(),
       recordDeleteEnabled(),
+      canManageSystem ? routerAdminState() : Promise.resolve(null),
     ]);
 
   const turnstile = turnstileStatus();
@@ -167,7 +171,12 @@ export default async function SettingsPage() {
           stats={serialise(stats)}
           storeMode={storeMode}
         />
-      ) : (
+      ) : null}
+
+      {/* ---- 9router (การ์ดของตัวเอง: มีปุ่มทดสอบ เลือกโมเดล และเพดานราย role) ---- */}
+      {canManageSystem && routerState ? <RouterSettingsCard initial={serialise(routerState)} /> : null}
+
+      {canManageSystem ? null : (
         <Card>
           <p className="text-sm text-[var(--color-ink-soft)]">
             การตั้งค่าการเชื่อมต่อ (Cloudflare D1, AI, LINE) แก้ได้เฉพาะระดับบริหารขึ้นไป

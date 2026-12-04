@@ -13,7 +13,7 @@
 
 import { authorize } from '@/lib/session';
 import { getConversation } from '@/lib/ai/store';
-import { capabilitiesOf, resolveModel } from '@/lib/ai/providers';
+import { getModel } from '@/lib/ai/providers';
 import { attachmentKey, classifyAttachment, storeAttachment, validateAttachment } from '@/lib/ai/attachments';
 import { extractText } from '@/lib/office';
 import { badRequest, created, notFound, serverError } from '@/lib/json';
@@ -39,12 +39,12 @@ export async function POST(request) {
   const conversation = await getConversation(conversationId, session.sub);
   if (!conversation) return notFound('ไม่พบการสนทนานี้');
 
-  const model = resolveModel(modelId || conversation.model);
+  const model = await getModel(modelId || conversation.model);
   const problem = validateAttachment({
     mimeType: file.type,
     size: file.size,
     filename: file.name,
-    capabilities: capabilitiesOf(model.id),
+    capabilities: (model.capabilities ?? { vision: false, files: false, image: false }),
   });
   if (problem) return badRequest(problem);
 

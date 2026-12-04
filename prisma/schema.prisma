@@ -2933,8 +2933,8 @@ model AiConversation {
   companyId     String    @db.Uuid
   userId        String    @db.Uuid
   title         String    @default("การสนทนาใหม่") @db.VarChar(200)
-  provider      String    @default("xai") @db.VarChar(20) // xai | gemini
-  model         String    @db.VarChar(60)
+  provider      String    @default("xai") @db.VarChar(20) // xai | gemini | router
+  model         String    @db.VarChar(200) // router:<ชื่อโมเดลบน 9router> ยาวกว่าชื่อรุ่นของ Grok/Gemini
   isPinned      Boolean   @default(false)
   messageCount  Int       @default(0)
   lastMessageAt DateTime? @db.Timestamptz(3)
@@ -2955,7 +2955,7 @@ model AiMessage {
   role             String   @db.VarChar(12) // user | assistant | system
   content          String   @db.Text
   provider         String?  @db.VarChar(20)
-  model            String?  @db.VarChar(60)
+  model            String?  @db.VarChar(200)
   promptTokens     Int?
   completionTokens Int?
   latencyMs        Int?
@@ -2969,6 +2969,41 @@ model AiMessage {
 
   @@index([conversationId, createdAt])
   @@map("ai_messages")
+}
+
+/// โมเดลของ 9router ที่ผู้ดูแลเลือกให้โชว์ในหน้าแชต (lib/ai/router.js)
+///
+/// รายชื่อจริงอยู่บนเครื่อง 9router (GET /v1/models) — ตารางนี้เก็บเฉพาะตัวที่เลือก
+/// พร้อมชื่อที่แสดงและสิทธิ์ ในระบบอ้างถึงด้วย id รูป `router:<modelId>`
+model AiRouterModel {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// ชื่อโมเดลตามที่ 9router รู้จัก เช่น `cc/claude-sonnet-4` — ส่งไปเป็น `model` ตรง ๆ
+  modelId   String   @unique @db.VarChar(160)
+  label     String   @db.VarChar(120)
+  isDefault Boolean  @default(false)
+  /// อ่านรูปได้ — เปิดปุ่มแนบรูปในหน้าแชต
+  vision    Boolean  @default(false)
+  /// role ที่เห็นโมเดลนี้ (owner | management | admin | employee) — ว่าง = ทุก role
+  roles     String[] @default([])
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("ai_router_models")
+}
+
+/// ยอดเรียก AI รายวันต่อผู้ใช้ — ใช้คุมเพดานของ 9router (ai.router.limits)
+/// วันนับตามเวลาไทย
+model AiUsageDaily {
+  userId    String   @db.Uuid
+  day       DateTime @db.Date
+  provider  String   @default("router") @db.VarChar(20)
+  requests  Int      @default(0)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@id([userId, day, provider])
+  @@index([day])
+  @@map("ai_usage_daily")
 }
 
 // -----------------------------------------------------------------------------

@@ -43,6 +43,7 @@ INVITATION_TTL_HOURS=72
 - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL` ใช้กับการอัปโหลดรูป (โลโก้ ลายเซ็น รูปสินค้า สลิป) ถ้าไม่ใส่ อัปโหลดไม่ได้ แต่ส่วนอื่นใช้งานได้ปกติ
 - `NEXT_PUBLIC_TURNSTILE_SITE_KEY` และ `TURNSTILE_SECRET_KEY` เปิด captcha หน้าล็อกอิน
 - `LINE_CHANNEL_ACCESS_TOKEN` และ `LINE_CHANNEL_SECRET` ใช้แจ้งเตือนผ่าน LINE
+- `AI_ROUTER_BASE_URL` และ `AI_ROUTER_API_KEY` ใช้ต่อ 9router (gateway AI แบบ OpenAI-compatible) ระบบใช้ค่าจาก .env ก็ต่อเมื่อยังไม่ได้กรอกค่านั้นไว้ในหน้าตั้งค่า แต่ถึงจะใส่แล้ว ก็ยังต้องไปที่ **ตั้งค่า → การ์ด 9router** กด **เปิดใช้ 9router** และเลือกโมเดลอย่างน้อย 1 ตัว ไม่อย่างนั้นหน้าแชตจะไม่เห็นโมเดลของ 9router
 
 จากนั้นกด **Deploy** แล้วรอ build ประมาณ 3–5 นาที
 
