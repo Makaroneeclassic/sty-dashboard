@@ -25,6 +25,7 @@
     "import:catering": "node scripts/import-catering.mjs",
     "import:promaxx": "node scripts/import-promaxx.mjs",
     "import:promaxx-history": "node scripts/import-promaxx-history.mjs",
+    "import:promaxx-stock": "node scripts/import-promaxx-stock.mjs",
     "check:promaxx": "node scripts/check-promaxx.mjs",
     "check:catering-map": "node scripts/check-catering-map.mjs",
     "reset:test-data": "node scripts/reset-test-data.mjs",
