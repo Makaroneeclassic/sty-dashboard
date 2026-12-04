@@ -4,6 +4,11 @@
  *   npm run import:promaxx-stock -- <ไฟล์.bak> [--company STY] [--dry-run] [--keep-negative] [--force]
  *   npm run import:promaxx-stock -- --undo [--company STY]
  *
+ * ต่อฐานจริงจากเครื่องไม่ได้ (External Port ปิด) → แยกเป็นสองขั้น ไม่ต้องเปิดฐานออกเน็ต:
+ *   เครื่องที่มี Docker:   npm run import:promaxx-stock -- <ไฟล์.bak> --export-json scripts/data/promaxx-onhand.json
+ *   Terminal ของแอปบน Dokploy (cd /app):
+ *                          node scripts/import-promaxx-stock.mjs --from-json scripts/data/promaxx-onhand.json [--dry-run]
+ *
  * ทำไมไม่ได้ทำตอนย้ายข้อมูลรอบแรก: ยอดใน ProMaxx ติดลบราว 580 รายการ (ขายของที่ไม่เคยรับเข้า)
  * จึงเชื่อไม่ได้ — ยอดจริงของวันเริ่มใช้งานต้องนับที่ /stock-count (ดู docs/STY-PROMAXX.md)
  * สคริปต์นี้มีไว้ให้มีตัวเลขทดสอบระหว่างรอ แล้วถอนออกได้ทั้งก้อนด้วย --undo
@@ -24,7 +29,7 @@ process.env.TZ = 'Asia/Bangkok';
 import 'dotenv/config';
 import { randomUUID } from 'crypto';
 import { basename } from 'path';
-import { openProMaxx } from './lib/promaxx-source.mjs';
+import { readFileSync, writeFileSync } from 'fs';
 import { connect, bulkInsert } from './lib/pg-bulk.mjs';
 
 const SOURCE = 'promaxx';
@@ -33,14 +38,18 @@ const DOC_TYPE = 'promaxx_opening';
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
 const option = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
-const bakPath = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--company');
 const companyCode = option('--company', 'STY');
 const dryRun = flag('--dry-run');
 const keepNegative = flag('--keep-negative');
 const force = flag('--force');
 const undoOnly = flag('--undo');
+const exportJson = option('--export-json', null);
+const fromJson = option('--from-json', null);
+const bakArg = argv.find(
+  (a, i) => !a.startsWith('--') && !['--company', '--export-json', '--from-json'].includes(argv[i - 1])
+);
 
-if (!bakPath && !undoOnly) {
+if (!bakArg && !undoOnly && !fromJson) {
   console.error(
     'วิธีใช้: npm run import:promaxx-stock -- <ไฟล์.bak> [--company STY] [--dry-run] [--keep-negative] [--force]\n' +
       '        npm run import:promaxx-stock -- --undo [--company STY]'
@@ -52,6 +61,8 @@ const round2 = (n) => Math.round(n * 100) / 100;
 
 /** ยอดคงเหลือต่อ SYSITEMID จากเอกสารใน ProMaxx */
 async function readOnHand(path) {
+  // โหลดตอนใช้ — บนเซิร์ฟเวอร์ (--from-json) ไม่ต้องมี Docker/Firebird
+  const { openProMaxx } = await import('./lib/promaxx-source.mjs');
   const src = await openProMaxx(path);
   try {
     const [vouchers, trans, details] = await Promise.all([
@@ -98,7 +109,27 @@ async function undo(client, companyId) {
 async function main() {
   console.log(`→ ยกยอดคงเหลือจาก ProMaxx เข้าบริษัท ${companyCode}${dryRun ? ' (ทดลอง ไม่บันทึก)' : ''}${undoOnly ? ' — ถอนยอดยกมา' : ''}`);
 
-  const onHand = undoOnly ? null : await readOnHand(bakPath);
+  let onHand = null;
+  let sourceName = null;
+  if (fromJson) {
+    const data = JSON.parse(readFileSync(fromJson, 'utf8'));
+    onHand = new Map(Object.entries(data.onHand).map(([k, v]) => [k, Number(v)]));
+    sourceName = data.source;
+    console.log(`  อ่านยอดจาก ${fromJson} (${onHand.size} สินค้า · คำนวณจาก ${data.source} เมื่อ ${data.generatedAt})`);
+  } else if (!undoOnly) {
+    onHand = await readOnHand(bakArg);
+    sourceName = basename(bakArg);
+  }
+
+  if (exportJson) {
+    const out = Object.fromEntries([...onHand].filter(([, q]) => round2(q) !== 0).map(([k, q]) => [k, round2(q)]));
+    writeFileSync(
+      exportJson,
+      JSON.stringify({ source: sourceName, generatedAt: new Date().toISOString(), onHand: out }, null, 0) + '\n'
+    );
+    console.log(`✓ เขียนยอด ${Object.keys(out).length} สินค้าลง ${exportJson} — ไม่ได้แตะฐานข้อมูล`);
+    return;
+  }
 
   const client = await connect();
   try {
@@ -143,7 +174,7 @@ async function main() {
     const byRef = new Map(items.rows.map((r) => [r.sourceRef, r]));
     for (const ref of onHand.keys()) if (!byRef.has(ref)) unmapped++;
 
-    const reference = `ยอดยกมาจาก ProMaxx (${basename(bakPath)})`;
+    const reference = `ยอดยกมาจาก ProMaxx (${sourceName})`;
     const rows = [];
     for (const item of items.rows) {
       const raw = round2(onHand.get(item.sourceRef) ?? 0);
