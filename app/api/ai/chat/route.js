@@ -4,6 +4,7 @@
  * Response is Server-Sent Events with three event shapes:
  *   {"delta":"…"}                       incremental text
  *   {"error":"…"}                       provider failure, shown in the bubble
+ *   {"status":"…"}                      a data-lookup tool is running (shown while waiting)
  *   {"done":true,"messageId":…,"title":…} end of turn
  *
  * Persistence order matters. The user's message is written **before** the model
@@ -20,6 +21,7 @@ import { authorize } from '@/lib/session';
 import { getConversation, addMessage, getMessages, renameConversation } from '@/lib/ai/store';
 import { streamChat, getModel } from '@/lib/ai/providers';
 import { buildSystemPrompt } from '@/lib/ai/context';
+import { chatTools } from '@/lib/ai/tools';
 import { hydrateMessages, keyBelongsTo, parseAttachments } from '@/lib/ai/attachments';
 import { writeAudit } from '@/lib/audit';
 import { badRequest, notFound, readJson } from '@/lib/json';
@@ -120,6 +122,8 @@ export async function POST(request) {
           signal: request.signal,
           // เพดานรายวันและสิทธิ์ราย role ของ 9router ตัดสินจากผู้ใช้คนนี้
           user: { id: session.sub, role: session.role },
+          // เครื่องมือค้นข้อมูลตามสิทธิ์ของผู้ใช้ (ใช้ได้กับ 9router และ Grok — Gemini ยังไม่รองรับ)
+          tools: chatTools(session),
         })) {
           if (chunk.error) {
             failure = chunk.error;
@@ -129,6 +133,11 @@ export async function POST(request) {
           // ข้อความบอกสถานะที่ไม่ใช่ความผิดพลาด เช่น สลับไปโมเดลอื่นให้อัตโนมัติ
           if (chunk.notice) {
             send({ notice: chunk.notice });
+            continue;
+          }
+          // กำลังเรียกเครื่องมือค้นข้อมูล — หน้าจอโชว์ข้างจุดรอ
+          if (chunk.status) {
+            send({ status: chunk.status });
             continue;
           }
           if (chunk.delta) {

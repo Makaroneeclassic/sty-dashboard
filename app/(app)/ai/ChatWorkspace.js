@@ -64,6 +64,8 @@ export default function ChatWorkspace({ models, hasProvider, storeMode, starters
     () => models.find((m) => m.available && m.default)?.id ?? models.find((m) => m.available)?.id ?? models[0]?.id
   );
   const [streamingText, setStreamingText] = useState('');
+  /** เครื่องมือค้นข้อมูลที่ AI กำลังเรียกอยู่ เช่น "ค้นเอกสารขาย…" */
+  const [toolStatus, setToolStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
@@ -234,7 +236,9 @@ export default function ChatWorkspace({ models, hasProvider, storeMode, starters
         if (payload.delta) {
           answer += payload.delta;
           setStreamingText(answer);
+          setToolStatus('');
         }
+        if (payload.status) setToolStatus(payload.status);
         // ระบบสลับโมเดลให้เอง (เช่น โมเดลหลักถูกบล็อกตามพื้นที่) — บอกให้รู้ ไม่ใช่ error
         if (payload.notice) toast(payload.notice, { icon: 'ℹ️' });
         if (payload.error) failed = payload.error;
@@ -272,6 +276,7 @@ export default function ChatWorkspace({ models, hasProvider, storeMode, starters
     } finally {
       abortRef.current = null;
       setBusy(false);
+      setToolStatus('');
     }
   }
 
@@ -560,6 +565,9 @@ export default function ChatWorkspace({ models, hasProvider, storeMode, starters
                         style={{ animationDelay: `${delay}ms` }}
                       />
                     ))}
+                    {toolStatus ? (
+                      <span className="ms-2 text-xs text-[var(--color-ink-muted)]">🔎 {toolStatus}</span>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
