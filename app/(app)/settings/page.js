@@ -13,6 +13,8 @@ import { serialise } from '@/lib/json';
 import { PageHeader, Card, StatusBadge } from '@/components/ui';
 import SystemSettingsForm from './SystemSettingsForm';
 import RouterSettingsCard from './RouterSettingsCard';
+import CalendarFeedsPanel from '@/components/CalendarFeedsPanel';
+import { visibleFeeds, publicFeed } from '@/lib/calendar-feeds';
 import { routerAdminState } from '@/lib/ai/router';
 import ApprovalPolicyCard from './ApprovalPolicyCard';
 import DeleteRecordsCard from './DeleteRecordsCard';
@@ -38,6 +40,7 @@ export default async function SettingsPage() {
     lineReady,
     deleteEnabled,
     routerState,
+    calendarFeeds,
   ] = await Promise.all([
       prisma.company.findMany({
         where: session.role === 'management' || session.role === 'owner' ? {} : { id: session.companyId },
@@ -65,6 +68,7 @@ export default async function SettingsPage() {
       lineEnabled(),
       recordDeleteEnabled(),
       canManageSystem ? routerAdminState() : Promise.resolve(null),
+      canManageSystem ? visibleFeeds(session) : Promise.resolve([]),
     ]);
 
   const turnstile = turnstileStatus();
@@ -175,6 +179,11 @@ export default async function SettingsPage() {
 
       {/* ---- 9router (การ์ดของตัวเอง: มีปุ่มทดสอบ เลือกโมเดล และเพดานราย role) ---- */}
       {canManageSystem && routerState ? <RouterSettingsCard initial={serialise(routerState)} /> : null}
+
+      {/* ---- Google Calendar กลางของบริษัท (ทุกคนในบริษัทเห็นในปฏิทินรวม) ---- */}
+      {canManageSystem ? (
+        <CalendarFeedsPanel scope="company" initialFeeds={serialise(calendarFeeds.map(publicFeed))} />
+      ) : null}
 
       {canManageSystem ? null : (
         <Card>

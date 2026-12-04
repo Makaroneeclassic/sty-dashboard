@@ -7,6 +7,9 @@ import { decrypt } from '@/lib/crypto';
 import { maskToken } from '@/lib/telegram';
 import TelegramPanel from './TelegramPanel';
 import PasswordPanel from './PasswordPanel';
+import CalendarFeedsPanel from '@/components/CalendarFeedsPanel';
+import { visibleFeeds, publicFeed } from '@/lib/calendar-feeds';
+import { serialise } from '@/lib/json';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'ข้อมูลของฉัน' };
@@ -29,6 +32,7 @@ export default async function ProfilePage() {
   });
 
   const balances = user?.employee?.leaveBalances ?? [];
+  const feeds = (await visibleFeeds(session)).map(publicFeed);
 
   return (
     <div className="max-w-3xl space-y-5">
@@ -58,6 +62,9 @@ export default async function ProfilePage() {
           linkedAt: user?.telegramLinkedAt ? user.telegramLinkedAt.toISOString() : null,
         }}
       />
+
+      {/* Google Calendar ส่วนตัว — ขึ้นในหน้าปฏิทินรวม เห็นคนเดียว */}
+      <CalendarFeedsPanel scope="personal" initialFeeds={serialise(feeds)} />
 
       {user?.employee ? (
         <Card title="ข้อมูลพนักงาน">

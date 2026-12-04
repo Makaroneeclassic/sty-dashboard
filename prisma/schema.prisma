@@ -926,6 +926,30 @@ model CalendarNote {
   @@map("calendar_notes")
 }
 
+/// ปฏิทินภายนอกแบบ iCal (เช่น "ที่อยู่ลับในรูปแบบ iCal" ของ Google Calendar) — ดึงมาแสดงอย่างเดียว
+///
+/// userId มีค่า = ปฏิทินส่วนตัว เห็นเฉพาะเจ้าของ · userId ว่าง = ปฏิทินกลาง ทุกคนในบริษัทเห็น
+/// ลิงก์ลับเปิดดูปฏิทินได้โดยไม่ต้องล็อกอิน จึงเข้ารหัสก่อนเก็บ (lib/crypto.js) และไม่ส่งกลับเบราว์เซอร์
+model CalendarFeed {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  userId        String?   @db.Uuid
+  name          String    @db.VarChar(100)
+  /// ลิงก์ .ics แบบเข้ารหัส
+  urlEncrypted  String    @db.Text
+  colorHex      String    @default("#4285f4") @db.VarChar(9)
+  isActive      Boolean   @default(true)
+  lastFetchedAt DateTime? @db.Timestamptz(3)
+  lastError     String?   @db.VarChar(300)
+  createdById   String?   @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([companyId])
+  @@index([userId])
+  @@map("calendar_feeds")
+}
+
 // -----------------------------------------------------------------------------
 // 3. ระบบเอกสาร (เอกสารข้อ 7) — R2 / S3 presigned upload
 // -----------------------------------------------------------------------------

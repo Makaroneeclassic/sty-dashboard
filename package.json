@@ -105,6 +105,7 @@
     "bcryptjs": "^3.0.3",
     "date-fns": "^4.1.0",
     "html-to-image": "1.11.13",
+    "ical.js": "^2.2.1",
     "jose": "^6.2.3",
     "jsbarcode": "^3.12.3",
     "lucide-react": "^1.7.0",
