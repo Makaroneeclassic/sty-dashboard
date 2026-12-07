@@ -17,12 +17,38 @@ let seq = 0;
 export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) {
   const router = useRouter();
   const [supplier, setSupplier] = useState(null);
-  const [head, setHead] = useState({ supplierInvoiceNo: '', supplierInvoiceDate: todayIso(), issueDate: todayIso(), paymentTerm: 'credit', vatMode: vatRegistered ? 'exclusive' : 'none', discountAmount: '', note: prefill?.note ?? '', method: 'transfer', reference: '' });
+  const [head, setHead] = useState({ supplierInvoiceNo: '', supplierInvoiceDate: todayIso(), issueDate: todayIso(), paymentTerm: 'credit', vatMode: vatRegistered ? 'exclusive' : 'none', discountAmount: '', note: prefill?.note ?? '', method: 'transfer', reference: '', dueDate: '', payToAccount: '' });
+  // แก้วันครบกำหนดเองแล้ว — เปลี่ยนผู้จำหน่าย/วันที่รับของทีหลังก็ไม่คิดทับให้
+  const [dueTouched, setDueTouched] = useState(false);
   // เปิดจากใบขอซื้อ — รายการตั้งต้นจากใบนั้น (หน้า /purchases/new?fromPr=)
   const [lines, setLines] = useState(() => (prefill?.lines ?? []).map((l) => ({ ...l, key: `p${(seq += 1)}`, discountAmount: 0 })));
   const [busy, setBusy] = useState(false);
   const scanRef = useRef(null);
   const setH = (k) => (e) => setHead((h) => ({ ...h, [k]: e.target.value }));
+
+  /** วันครบกำหนด = วันที่รับของ + เครดิตของผู้จำหน่าย (ค่าเริ่มต้น แก้ตามบิลจริงได้) */
+  useEffect(() => {
+    if (dueTouched || !head.issueDate) return;
+    const days = supplier?.creditDays ?? 30;
+    const due = new Date(`${head.issueDate}T00:00:00Z`);
+    due.setUTCDate(due.getUTCDate() + days);
+    setHead((h) => ({ ...h, dueDate: due.toISOString().slice(0, 10) }));
+  }, [supplier, head.issueDate, dueTouched]);
+
+  /** บัญชีที่เคยโอนจ่ายผู้จำหน่ายรายนี้ — เติมให้เมื่อช่องยังว่าง */
+  useEffect(() => {
+    if (!supplier?.id) return;
+    let alive = true;
+    fetch(`/api/purchases/pay-to?supplierId=${supplier.id}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (alive && d?.payToAccount) setHead((h) => (h.payToAccount ? h : { ...h, payToAccount: d.payToAccount }));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [supplier]);
 
   const addItem = useCallback((it) => {
     setLines((ls) => {
@@ -213,8 +239,33 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
                 <input className="input h-9" placeholder="อ้างอิง/เลขเช็ค" value={head.reference} onChange={setH('reference')} />
               </div>
             ) : (
-              <p className="text-xs text-[var(--color-ink-muted)]">ครบกำหนดจ่ายตามเครดิตของผู้จำหน่าย ({supplier?.creditDays ?? 30} วัน)</p>
+              <label className="block text-xs">
+                <span className="text-[var(--color-ink-muted)]">วันที่ครบกำหนดชำระ</span>
+                <input
+                  type="date"
+                  className="input h-9 mt-1"
+                  min={head.issueDate}
+                  value={head.dueDate}
+                  onChange={(e) => {
+                    setDueTouched(true);
+                    setH('dueDate')(e);
+                  }}
+                />
+                <span className="block mt-1 text-[var(--color-ink-muted)]">
+                  {dueTouched ? 'ตามที่กรอก' : `ตามเครดิตผู้จำหน่าย ${supplier?.creditDays ?? 30} วัน — แก้ให้ตรงบิลได้`} · เตือนก่อนครบกำหนด 7 / 5 / 3 วัน และวันครบกำหนด
+                </span>
+              </label>
             )}
+            <label className="block text-xs">
+              <span className="text-[var(--color-ink-muted)]">{head.paymentTerm === 'cash' ? 'โอนจ่ายเข้าบัญชี' : 'บัญชีที่ต้องโอนจ่าย'}</span>
+              <input
+                className="input h-9 mt-1"
+                placeholder="ธนาคาร · เลขบัญชี · ชื่อบัญชี เช่น กสิกรไทย 123-4-56789-0 บจก.สยามปั๊ม"
+                value={head.payToAccount}
+                onChange={setH('payToAccount')}
+                maxLength={200}
+              />
+            </label>
             <textarea className="input min-h-14 text-sm" placeholder="หมายเหตุ" value={head.note} onChange={setH('note')} />
             <button type="button" className="btn btn-primary w-full h-11" onClick={submit} disabled={busy || !supplier || !lines.length}>
               {busy ? <LoaderCircle size={16} className="animate-spin" /> : <PackagePlus size={16} />} บันทึกรับสินค้า

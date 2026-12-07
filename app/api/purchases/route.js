@@ -4,7 +4,8 @@
  *
  * body: {
  *   supplierId, supplierInvoiceNo?, supplierInvoiceDate?, issueDate?,
- *   paymentTerm: 'cash'|'credit', creditDays?, vatMode: 'inclusive'|'exclusive'|'none',
+ *   paymentTerm: 'cash'|'credit', creditDays?, dueDate? (YYYY-MM-DD ทับค่าที่คิดจากเครดิต),
+ *   payToAccount? (บัญชีที่ต้องโอนจ่าย), vatMode: 'inclusive'|'exclusive'|'none',
  *   discountAmount?, note?, payment?: { method, reference },
  *   lines: [{ itemId, quantity, unitPrice, discountAmount? }]
  * }
@@ -94,6 +95,10 @@ export async function POST(request) {
     );
     const issueDate = dateOnly(body?.issueDate) ?? todayTh();
     const creditDays = Number.isInteger(Number(body?.creditDays)) ? Number(body.creditDays) : supplier.creditDays ?? 30;
+    // วันครบกำหนดที่กรอกตามบิลผู้จำหน่าย ชนะค่าที่คิดจากเครดิต — ต้องไม่ก่อนวันรับของ
+    const explicitDue = paymentTerm === 'credit' ? dateOnly(body?.dueDate) : null;
+    if (explicitDue && explicitDue < issueDate) return badRequest('วันครบกำหนดชำระต้องไม่ก่อนวันที่รับของ');
+    const payToAccount = String(body?.payToAccount ?? '').trim().slice(0, 200) || null;
     const method = PURCHASE_PAY_METHODS[body?.payment?.method] ? body.payment.method : 'transfer';
 
     const doc = await prisma.$transaction(async (tx) => {
@@ -106,7 +111,8 @@ export async function POST(request) {
           status: paymentTerm === 'cash' ? 'paid' : 'received',
           paymentTerm,
           issueDate,
-          dueDate: paymentTerm === 'credit' ? new Date(issueDate.getTime() + creditDays * 86_400_000) : null,
+          dueDate: paymentTerm === 'credit' ? (explicitDue ?? new Date(issueDate.getTime() + creditDays * 86_400_000)) : null,
+          payToAccount,
           supplierName: supplier.name,
           supplierTaxId: supplier.taxId,
           supplierBranch: supplier.taxBranch,

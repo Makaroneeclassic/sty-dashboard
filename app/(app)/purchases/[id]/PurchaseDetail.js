@@ -20,6 +20,13 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
   const [busy, setBusy] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const isoDay = (v) => (v ? new Date(v).toISOString().slice(0, 10) : '');
+  const [details, setDetails] = useState({ dueDate: isoDay(doc.dueDate), payToAccount: doc.payToAccount ?? '' });
+  const detailsChanged = details.dueDate !== isoDay(doc.dueDate) || details.payToAccount !== (doc.payToAccount ?? '');
+  const editableDetails = canManage && !cancelled && doc.status !== 'paid';
+  const daysLeft = doc.dueDate && owe > 0 && !cancelled
+    ? Math.round((new Date(isoDay(doc.dueDate)) - new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()))) / 86_400_000)
+    : null;
 
   async function call(url, init, okMsg) {
     setBusy(true);
@@ -51,6 +58,64 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
           <Info label="ยอดตามบิล" value={money(doc.grandTotal)} sub={owe > 0 && !cancelled ? `ค้างจ่าย ${money(owe)}` : VAT_LABEL[doc.vatMode]} />
         </div>
       </div>
+
+      {/* ---- กำหนดชำระ + บัญชีที่ต้องโอนจ่าย ---- */}
+      {doc.paymentTerm === 'credit' || doc.payToAccount || editableDetails ? (
+        <div className="card">
+          <div className="card-body grid gap-3 sm:grid-cols-[12rem_1fr_auto] items-end text-sm">
+            {doc.paymentTerm === 'credit' ? (
+              <label className="block">
+                <span className="text-xs text-[var(--color-ink-muted)]">วันที่ครบกำหนดชำระ</span>
+                {editableDetails ? (
+                  <input type="date" className="input h-9 mt-1" min={isoDay(doc.issueDate)} value={details.dueDate} onChange={(e) => setDetails((x) => ({ ...x, dueDate: e.target.value }))} />
+                ) : (
+                  <span className="block mt-1 font-medium">{d(doc.dueDate)}</span>
+                )}
+                {daysLeft != null ? (
+                  <span className={`badge mt-1 ${daysLeft <= 0 ? 'badge-danger' : daysLeft <= 7 ? 'badge-warn' : 'badge-neutral'}`}>
+                    {daysLeft < 0 ? `เลยกำหนด ${-daysLeft} วัน` : daysLeft === 0 ? 'ครบกำหนดวันนี้' : `อีก ${daysLeft} วัน`}
+                  </span>
+                ) : null}
+              </label>
+            ) : (
+              <span />
+            )}
+            <label className="block">
+              <span className="text-xs text-[var(--color-ink-muted)]">บัญชีที่ต้องโอนจ่าย</span>
+              {editableDetails ? (
+                <input
+                  className="input h-9 mt-1"
+                  placeholder="ธนาคาร · เลขบัญชี · ชื่อบัญชี"
+                  value={details.payToAccount}
+                  maxLength={200}
+                  onChange={(e) => setDetails((x) => ({ ...x, payToAccount: e.target.value }))}
+                />
+              ) : (
+                <span className="block mt-1 font-medium tnum">{doc.payToAccount ?? '—'}</span>
+              )}
+            </label>
+            {editableDetails && detailsChanged ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm h-9"
+                disabled={busy}
+                onClick={() =>
+                  call(
+                    `/api/purchases/${doc.id}`,
+                    {
+                      method: 'PATCH',
+                      body: JSON.stringify({ action: 'details', ...(doc.paymentTerm === 'credit' ? { dueDate: details.dueDate } : {}), payToAccount: details.payToAccount }),
+                    },
+                    'บันทึกแล้ว'
+                  )
+                }
+              >
+                บันทึก
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <div className="card">
         <div className="table-wrap">

@@ -2374,6 +2374,9 @@ model PurchaseDocument {
   paymentTerm         String    @default("credit") @db.VarChar(10)
   issueDate           DateTime  @db.Date
   dueDate             DateTime? @db.Date
+  /// บัญชีที่ต้องโอนจ่ายผู้จำหน่าย เช่น "กสิกรไทย 123-4-56789-0 บจก.สยามปั๊ม" — ข้อความอิสระ
+  /// ใบรับใหม่ของผู้จำหน่ายรายเดิมเติมค่านี้จากใบล่าสุดให้เอง (GET /api/purchases/pay-to)
+  payToAccount        String?   @db.VarChar(200)
   supplierName        String    @db.VarChar(255)
   supplierTaxId       String?   @db.VarChar(20)
   supplierBranch      String?   @db.VarChar(20)
@@ -2407,6 +2410,7 @@ model PurchaseDocument {
   @@unique([companyId, sourceSystem, sourceRef])
   @@index([companyId, status])
   @@index([supplierId])
+  @@index([companyId, dueDate])
   @@index([issueDate])
   @@map("purchase_documents")
 }

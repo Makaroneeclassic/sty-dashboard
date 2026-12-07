@@ -56,7 +56,11 @@ export default function PurchaseList({ docs, total, page, pageSize, tab, q, toda
                     <td className="text-end tnum">{formatBaht(doc.grandTotal)}</td>
                     <td className={`text-end tnum hidden sm:table-cell ${overdue ? 'text-[var(--color-danger)] font-medium' : ''}`}>
                       {doc.status === 'cancelled' || owe <= 0 ? '—' : formatBaht(owe)}
-                      {overdue ? <div className="text-[10px]">ครบ {d(doc.dueDate)}</div> : null}
+                      {overdue ? (
+                        <div className="text-[10px]">ครบ {d(doc.dueDate)}</div>
+                      ) : owe > 0 && doc.status !== 'cancelled' && doc.dueDate && new Date(doc.dueDate) - new Date(today) <= 7 * 86_400_000 ? (
+                        <div className="text-[10px] text-[var(--color-warn)]">ครบ {d(doc.dueDate)}</div>
+                      ) : null}
                     </td>
                     <td>
                       <span className={`badge ${PURCHASE_STATUS[doc.status]?.tone}`}>{PURCHASE_STATUS[doc.status]?.label ?? doc.status}</span>
