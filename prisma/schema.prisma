@@ -1968,6 +1968,10 @@ model PurchaseRequest {
   /// null = ใบเก่าที่ยังไม่ได้ระบุ (ดู lib/cost-center.js)
   businessLine      String?          @db.VarChar(20)
   title             String           @db.VarChar(255)
+  /// หมวดของที่ขอซื้อ — ดู PURCHASE_CATEGORIES ใน lib/purchase.js · null = ใบเก่าก่อนมีช่องนี้
+  category          String?          @db.VarChar(30)
+  /// วันที่ต้องจ่ายเงินให้ผู้ขาย — สรุปประจำวัน (lib/daily-digest.js) เตือนเมื่อใกล้หรือเลยกำหนดแต่ยังไม่ได้จ่าย
+  paymentDueDate    DateTime?        @db.Date
   /// เหตุผลความจำเป็น — บังคับกรอก ผู้อนุมัติใช้ตัดสินใจจากช่องนี้
   justification     String           @db.Text
   priority          PurchasePriority @default(normal)
@@ -2022,6 +2026,7 @@ model PurchaseRequest {
   @@index([companyId, status])
   @@index([requesterId])
   @@index([companyId, businessLine])
+  @@index([companyId, paymentDueDate])
   @@map("purchase_requests")
 }
 

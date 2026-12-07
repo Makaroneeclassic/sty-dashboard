@@ -5,7 +5,7 @@
 
 import { authorize, companyScope } from '@/lib/session';
 import { lookupPartners } from '@/lib/lookup';
-import { ok, routeError } from '@/lib/json';
+import { ok, routeError, isUuid } from '@/lib/json';
 
 export async function GET(request) {
   const { session, response } = await authorize(request, 'partner.view');
@@ -15,10 +15,20 @@ export async function GET(request) {
     const partners = await lookupPartners(session, searchParams.get('q'), {
       type: searchParams.get('type') || undefined,
       limit: Number(searchParams.get('limit')) || 20,
-      companyId: companyScope(session, 'partner.view').companyId ?? null,
+      companyId: pickCompany(session, 'partner.view', searchParams.get('company')),
     });
     return ok({ partners });
   } catch (err) {
     return routeError('[api/lookup/partners]', err);
   }
+}
+
+/**
+ * บริษัทที่จะค้น — ฟอร์มที่ทำในนามบริษัทอื่นในเครือ (เช่น ใบขอซื้อ) ส่ง ?company= มาได้
+ * แต่ใช้ได้เฉพาะเมื่อสิทธิ์เห็นทุกบริษัท ไม่งั้นบังคับเป็นบริษัทของผู้ใช้เสมอ
+ */
+function pickCompany(session, permission, requested) {
+  const own = companyScope(session, permission).companyId ?? null;
+  if (own) return own;
+  return isUuid(requested ?? '') ? requested : null;
 }

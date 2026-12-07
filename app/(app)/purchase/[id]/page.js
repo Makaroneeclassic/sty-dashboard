@@ -17,6 +17,8 @@ import {
   PRIORITY_TONE,
   availableActions,
   PURCHASE_VAT_MODES,
+  purchaseCategoryLabel,
+  paymentDueState,
 } from '@/lib/purchase';
 import PurchaseActions from './PurchaseActions';
 import SlipLink from '@/components/SlipLink';
@@ -66,6 +68,20 @@ export default async function PurchaseDetailPage({ params }) {
 
   const actions = availableActions({ status: row.status, role: session.role, isRequester, can });
   const who = `${row.requester?.firstName ?? ''} ${row.requester?.lastName ?? ''}`.trim();
+  const due = paymentDueState(row);
+
+  // สินค้าในคลังที่รายการผูกไว้ — โชว์รหัสและยอดคงเหลือปัจจุบันให้ผู้อนุมัติเห็นว่ายังมีของอยู่เท่าไร
+  const linkedIds = row.items.map((i) => i.inventoryItemId).filter(Boolean);
+  const stock = new Map(
+    linkedIds.length
+      ? (
+          await prisma.inventoryItem.findMany({
+            where: { id: { in: linkedIds } },
+            select: { id: true, sku: true, quantity: true, unit: true, tracksStock: true },
+          })
+        ).map((s) => [s.id, s])
+      : []
+  );
 
   return (
     <div className="max-w-5xl">
@@ -82,6 +98,8 @@ export default async function PurchaseDetailPage({ params }) {
             <h2 className="text-xl font-bold tracking-tight tnum">{row.prNumber}</h2>
             <StatusBadge status={PURCHASE_STATUS_TONE[row.status]} label={PURCHASE_STATUS_LABEL[row.status]} />
             <span className={`badge ${PRIORITY_TONE[row.priority]}`}>{PRIORITY_LABEL[row.priority]}</span>
+            {row.category ? <span className="badge badge-brand">{purchaseCategoryLabel(row.category)}</span> : null}
+            {due && due.days <= 3 ? <span className={`badge ${due.tone}`}>{due.label}</span> : null}
           </div>
           <p className="mt-1 text-sm text-[var(--color-ink-soft)]">{row.title}</p>
           <CompanyHeading company={row.company} label="ขอซื้อในนามบริษัท" />
@@ -108,6 +126,10 @@ export default async function PurchaseDetailPage({ params }) {
             <Row label="แผนก" value={row.department?.name ?? '-'} />
             <Row label="ยื่นเมื่อ" value={row.submittedAt ? formatDateTimeTh(row.submittedAt) : 'ยังไม่ได้ยื่น'} />
             <Row label="ต้องการภายใน" value={row.neededBy ? formatDateTh(row.neededBy) : '-'} />
+            <Row
+              label="กำหนดจ่ายเงิน"
+              value={row.paymentDueDate ? `${formatDateTh(row.paymentDueDate)}${due ? ` · ${due.label}` : ''}` : '-'}
+            />
             <Row label="ผู้ขายที่แนะนำ" value={row.suggestedSupplier ?? '-'} />
           </dl>
         </Card>
@@ -209,6 +231,14 @@ export default async function PurchaseDetailPage({ params }) {
                   <tr key={i.id}>
                     <td>
                       <span className="font-medium">{i.name}</span>
+                      {stock.get(i.inventoryItemId) ? (
+                        <span className="block text-xs text-[var(--color-ink-muted)] tnum">
+                          <span className="badge badge-ok text-[0.625rem] py-0 me-1.5">{stock.get(i.inventoryItemId).sku}</span>
+                          {stock.get(i.inventoryItemId).tracksStock
+                            ? `คงเหลือในคลัง ${Number(stock.get(i.inventoryItemId).quantity).toLocaleString('th-TH')} ${stock.get(i.inventoryItemId).unit}`
+                            : 'ไม่ตัดสต็อก'}
+                        </span>
+                      ) : null}
                       {i.spec ? (
                         <span className="block text-xs text-[var(--color-ink-muted)]">{i.spec}</span>
                       ) : null}

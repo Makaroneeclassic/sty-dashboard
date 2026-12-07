@@ -6,7 +6,7 @@ import { can } from '@/lib/rbac';
 import { serialise } from '@/lib/json';
 import { PageHeader, Stat, StatusBadge, EmptyState, Card } from '@/components/ui';
 import { formatBaht, formatDateTh, timeAgoTh } from '@/lib/thai';
-import { PURCHASE_STATUS_LABEL, PURCHASE_STATUS_TONE, PRIORITY_LABEL, PRIORITY_TONE, withOwnRequests } from '@/lib/purchase';
+import { PURCHASE_STATUS_LABEL, PURCHASE_STATUS_TONE, PRIORITY_LABEL, PRIORITY_TONE, withOwnRequests, purchaseCategoryLabel, paymentDueState } from '@/lib/purchase';
 import { resolveCompanyFilter, viewingCompanyId } from '@/lib/company-filter';
 import CompanyFilter from '@/components/CompanyFilter';
 import ExportButton from '@/components/ExportButton';
@@ -183,8 +183,15 @@ export default async function PurchasePage({ searchParams }) {
                           {r.title}
                         </Link>
                         <span className="block truncate text-xs text-[var(--color-ink-muted)]">
+                          {r.category ? `${purchaseCategoryLabel(r.category)} · ` : ''}
                           {r.justification}
                         </span>
+                        {(() => {
+                          const due = paymentDueState(r);
+                          return due && due.days <= 3 ? (
+                            <span className={`badge ${due.tone} text-[0.625rem] py-0 mt-0.5`}>{due.label}</span>
+                          ) : null;
+                        })()}
                       </td>
                       <td>
                         <span className={`badge ${PRIORITY_TONE[r.priority]}`}>{PRIORITY_LABEL[r.priority]}</span>

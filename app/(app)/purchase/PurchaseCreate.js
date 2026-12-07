@@ -4,11 +4,26 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import CostCenterSelect from '@/components/CostCenterSelect';
 import toast from 'react-hot-toast';
-import { Plus, Trash2, LoaderCircle, ShoppingCart } from 'lucide-react';
+import { Plus, Trash2, LoaderCircle, ShoppingCart, Package, X, TriangleAlert } from 'lucide-react';
 import { formatBaht, toISODate } from '@/lib/thai';
-import { summarisePurchase, PRIORITY_LABEL, PURCHASE_VAT_MODES } from '@/lib/purchase';
+import { summarisePurchase, PRIORITY_LABEL, PURCHASE_VAT_MODES, PURCHASE_CATEGORIES } from '@/lib/purchase';
+import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
 
-const EMPTY_ITEM = { name: '', spec: '', quantity: 1, unitLabel: 'ชิ้น', unitPrice: '', note: '' };
+const EMPTY_ITEM = { name: '', spec: '', quantity: 1, unitLabel: 'ชิ้น', unitPrice: '', note: '', inventoryItemId: null, sku: null, onHand: null };
+
+const EMPTY_FORM = {
+  title: '',
+  category: '',
+  justification: '',
+  priority: 'normal',
+  neededBy: '',
+  paymentDueDate: '',
+  suggestedSupplier: '',
+  note: '',
+  businessLine: '',
+  // ไม่เลือกไว้ตั้งแต่แรกโดยตั้งใจ — ค่าเริ่มต้นที่เดาให้คือค่าที่คนกดผ่านโดยไม่ได้อ่าน
+  vatMode: null,
+};
 
 /**
  * ฟอร์มสร้างใบขอซื้อ
@@ -21,17 +36,9 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
-    title: '',
-    justification: '',
-    priority: 'normal',
-    neededBy: '',
-    suggestedSupplier: '',
-    note: '',
-    businessLine: '',
+    ...EMPTY_FORM,
     // ขอซื้อในนามบริษัทไหนในเครือ — ใบเข้าคิวผู้อนุมัติและใช้เลขที่/VAT ของบริษัทนั้น
     companyId: defaultCompanyId ?? companies[0]?.id ?? '',
-    // ไม่เลือกไว้ตั้งแต่แรกโดยตั้งใจ — ค่าเริ่มต้นที่เดาให้คือค่าที่คนกดผ่านโดยไม่ได้อ่าน
-    vatMode: null,
   });
   const [items, setItems] = useState([{ ...EMPTY_ITEM }]);
 
@@ -49,8 +56,36 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
     [items, vatRate, form.vatMode]
   );
 
+  const stockCategory = Boolean(PURCHASE_CATEGORIES[form.category]?.stock);
+
   function updateItem(index, key, value) {
     setItems((prev) => prev.map((it, i) => (i === index ? { ...it, [key]: value } : it)));
+  }
+
+  /** พิมพ์ชื่อใหม่ทับ = ไม่ใช่สินค้าตัวที่ผูกไว้แล้ว — เลิกผูกให้เอง กันชื่อกับสต็อกไม่ตรงกัน */
+  function typeItemName(index, text) {
+    setItems((prev) =>
+      prev.map((it, i) => (i === index ? { ...it, name: text, inventoryItemId: null, sku: null, onHand: null } : it))
+    );
+  }
+
+  function pickProduct(index, p) {
+    setItems((prev) =>
+      prev.map((it, i) =>
+        i === index
+          ? {
+              ...it,
+              name: p.name,
+              inventoryItemId: p.id,
+              sku: p.sku,
+              onHand: p.onHand,
+              unitLabel: p.unit || it.unitLabel,
+              // ราคาประเมิน = ต้นทุนล่าสุด (ถ้าผู้ขอมีสิทธิ์เห็น) — แก้ได้ตามใบเสนอราคาจริง
+              unitPrice: it.unitPrice === '' && p.unitCost != null ? String(p.unitCost) : it.unitPrice,
+            }
+          : it
+      )
+    );
   }
 
   async function submit(event, asDraft = false) {
@@ -59,6 +94,17 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
     if (filled.length === 0) {
       toast.error('กรุณาเพิ่มรายการที่ต้องการซื้ออย่างน้อย 1 รายการ');
       return;
+    }
+    if (!form.category) {
+      toast.error('กรุณาเลือกหมวดของที่ขอซื้อ');
+      return;
+    }
+    if (stockCategory) {
+      const loose = filled.find((i) => !i.inventoryItemId);
+      if (loose) {
+        toast.error(`"${loose.name}" ยังไม่ได้เลือกสินค้าจากคลัง — หมวดนี้ต้องเลือกจากรายการทุกรายการ`);
+        return;
+      }
     }
     if (!form.businessLine) {
       toast.error('กรุณาเลือกว่าค่าใช้จ่ายนี้เป็นของธุรกิจไหน');
@@ -87,7 +133,7 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
         return;
       }
       toast.success(asDraft ? 'บันทึกร่างแล้ว' : 'ส่งใบขอซื้อแล้ว รออนุมัติ');
-      setForm({ title: '', justification: '', priority: 'normal', neededBy: '', suggestedSupplier: '', note: '', businessLine: '', companyId: form.companyId, vatMode: null });
+      setForm({ ...EMPTY_FORM, companyId: form.companyId });
       setItems([{ ...EMPTY_ITEM }]);
       setOpen(false);
       router.push(`/purchase/${data.request.id}`);
@@ -133,6 +179,36 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
               <p className="hint">ใบขอซื้อจะเข้าคิวผู้อนุมัติของบริษัทนี้ ใช้เลขที่และอัตรา VAT ของบริษัทนี้</p>
             </div>
           ) : null}
+
+          {/* ---- หมวด ---- */}
+          <div className="field sm:col-span-2">
+            <p className="label">
+              หมวด <span className="text-[var(--color-danger)]">*</span>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(PURCHASE_CATEGORIES).map(([key, cat]) => {
+                const active = form.category === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, category: key }))}
+                    aria-pressed={active}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--color-brand)] bg-[var(--color-brand-soft)] text-[var(--color-brand)]'
+                        : 'border-[var(--color-line)] hover:border-[var(--color-brand)]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+            {stockCategory ? (
+              <p className="hint">หมวดนี้เป็นของเข้าคลัง — ทุกรายการต้องเลือกสินค้าจากคลัง (พิมพ์ชื่อแล้วเลือกจากรายการ)</p>
+            ) : null}
+          </div>
 
           <div className="sm:col-span-2">
             <CostCenterSelect
@@ -199,16 +275,36 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
             />
           </div>
 
+          <div className="field">
+            <label className="label" htmlFor="pr-due">
+              กำหนดจ่ายเงิน
+            </label>
+            <input
+              id="pr-due"
+              type="date"
+              className="input"
+              value={form.paymentDueDate}
+              onChange={set('paymentDueDate')}
+            />
+            <p className="hint">ระบบเตือนในสรุปประจำวันก่อนถึงกำหนด 3 วัน ถ้ายังไม่ได้จ่าย</p>
+          </div>
+
           <div className="field sm:col-span-2">
             <label className="label" htmlFor="pr-supplier">
               ผู้ขายที่แนะนำ
             </label>
-            <input
+            <LookupInput
               id="pr-supplier"
-              className="input"
-              placeholder="ชื่อร้าน / ลิงก์สินค้า / เบอร์ติดต่อ"
+              endpoint="/api/lookup/partners"
+              params={{ type: 'supplier', company: form.companyId }}
+              resultKey="partners"
+              renderItem={PartnerOption}
+              placeholder="พิมพ์ชื่อผู้จำหน่ายเพื่อเลือก — หรือพิมพ์ชื่อร้าน / ลิงก์สินค้า / เบอร์ติดต่อเอง"
               value={form.suggestedSupplier}
-              onChange={set('suggestedSupplier')}
+              onChange={(text) => setForm((f) => ({ ...f, suggestedSupplier: text }))}
+              onSelect={(p) =>
+                setForm((f) => ({ ...f, suggestedSupplier: [p.name, p.phone].filter(Boolean).join(' · ') }))
+              }
             />
           </div>
         </div>
@@ -242,12 +338,41 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
                 {items.map((item, index) => (
                   <tr key={index}>
                     <td>
-                      <input
-                        className="input mb-1"
-                        placeholder="ชื่อสินค้า"
-                        value={item.name}
-                        onChange={(e) => updateItem(index, 'name', e.target.value)}
-                      />
+                      <div className="mb-1">
+                        <LookupInput
+                          endpoint="/api/lookup/products"
+                          params={{ company: form.companyId }}
+                          renderItem={ProductOption}
+                          placeholder={stockCategory ? 'พิมพ์ชื่อ รหัส หรือบาร์โค้ด แล้วเลือกจากคลัง' : 'ชื่อสินค้า — พิมพ์เพื่อเลือกจากคลัง หรือพิมพ์เอง'}
+                          value={item.name}
+                          onChange={(text) => typeItemName(index, text)}
+                          onSelect={(p) => pickProduct(index, p)}
+                        />
+                        {item.inventoryItemId ? (
+                          <div className="mt-1 flex items-center gap-1.5 text-xs">
+                            <span className="badge badge-ok gap-1">
+                              <Package size={11} /> {item.sku}
+                            </span>
+                            {item.onHand != null ? (
+                              <span className={`tnum ${item.onHand <= 0 ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink-muted)]'}`}>
+                                คงเหลือ {Number(item.onHand).toLocaleString('th-TH')} {item.unitLabel}
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                              onClick={() => updateItem(index, 'inventoryItemId', null)}
+                              title="เลิกผูกกับสินค้า"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        ) : stockCategory && item.name.trim() ? (
+                          <p className="mt-1 text-xs text-[var(--color-warn)] inline-flex items-center gap-1">
+                            <TriangleAlert size={12} /> ยังไม่ได้เลือกจากคลัง
+                          </p>
+                        ) : null}
+                      </div>
                       <input
                         className="input"
                         placeholder="สเปก / รุ่น / ยี่ห้อ (ถ้ามี)"

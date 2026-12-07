@@ -7,8 +7,9 @@ import { prisma } from '@/lib/db';
 import { isCostCenter } from '@/lib/cost-center';
 import { authorize } from '@/lib/session';
 import { viewOwnerScope } from '@/lib/company-filter';
-import { summarisePurchase, nextPrNumber, PURCHASE_VAT_MODES, withOwnRequests } from '@/lib/purchase';
+import { summarisePurchase, nextPrNumber, PURCHASE_VAT_MODES, withOwnRequests, PURCHASE_CATEGORIES } from '@/lib/purchase';
 import { writeAudit } from '@/lib/audit';
+import { validItemIds } from '@/lib/product-lookup';
 import { ok, created, badRequest, readJson, serverError, isUuid } from '@/lib/json';
 
 export async function GET(request) {
@@ -65,6 +66,14 @@ export async function POST(request) {
   const items = Array.isArray(body.items) ? body.items.filter((i) => i?.name?.trim()) : [];
   if (items.length === 0) return badRequest('กรุณาเพิ่มรายการที่ต้องการซื้ออย่างน้อย 1 รายการ');
 
+  // หมวดของที่ขอซื้อ — บังคับทุกใบใหม่ (ใช้สรุปยอดและกำหนดว่าต้องผูกสินค้าในคลังไหม)
+  const category = PURCHASE_CATEGORIES[body?.category] ? body.category : null;
+  if (!category) return badRequest('กรุณาเลือกหมวดของที่ขอซื้อ');
+
+  const paymentDueDate = /^\d{4}-\d{2}-\d{2}$/.test(body?.paymentDueDate ?? '')
+    ? new Date(`${body.paymentDueDate}T00:00:00.000Z`)
+    : null;
+
   // ธุรกิจที่ใบนี้เป็นต้นทุน — ต้องเลือกทุกใบใหม่ (หน้าวิเคราะห์ธุรกิจใช้คิดต้นทุนรายสาย)
   if (!isCostCenter(body?.businessLine)) {
     return badRequest('กรุณาเลือกว่าค่าใช้จ่ายนี้เป็นของธุรกิจไหน หรือเป็นค่าใช้จ่ายทั่วไปของออฟฟิศ');
@@ -99,6 +108,22 @@ export async function POST(request) {
     const company = await prisma.company.findFirst({ where: { id: companyId, isActive: true } });
     if (!company) return badRequest('ไม่พบบริษัทที่เลือก หรือบริษัทนี้ปิดใช้งานแล้ว');
     const vatRate = company?.vatRegistered ? Number(company.vatRate ?? 7) : 0;
+
+    /**
+     * ผูกรายการกับสินค้าในคลังของบริษัทที่ขอซื้อ — id ที่ไม่ใช่ของบริษัทนี้ถูกทิ้ง
+     * หมวดที่เป็นของเข้าคลังบังคับให้ทุกรายการผูกสินค้า ตอนรับของจะได้รู้ว่าเพิ่มสต็อกตัวไหน
+     */
+    const valid = await validItemIds(companyId, items.map((i) => ({ itemId: i.inventoryItemId })));
+    const linkOf = (i) => (valid.has(i.inventoryItemId) ? i.inventoryItemId : null);
+    if (PURCHASE_CATEGORIES[category].stock) {
+      const loose = items.find((i) => !linkOf(i));
+      if (loose) {
+        return badRequest(
+          `หมวด "${PURCHASE_CATEGORIES[category].label}" ต้องเลือกสินค้าจากคลังทุกรายการ — "${loose.name.trim()}" ยังไม่ได้เลือก (พิมพ์ชื่อแล้วเลือกจากรายการ หรือเพิ่มสินค้าใหม่ที่หน้าสินค้าก่อน)`
+        );
+      }
+    }
+
     const totals = summarisePurchase({ items, vatRate, vatMode });
 
     const result = await prisma.$transaction(async (tx) => {
@@ -116,6 +141,8 @@ export async function POST(request) {
           // แผนกเป็นของบริษัทผู้ขอ — ขอในนามบริษัทอื่นไม่ผูกแผนก ไม่งั้นรายงานแยกแผนกของบริษัทนั้นเพี้ยน
           departmentId: companyId === session.companyId ? (session.departmentId ?? null) : null,
           title: body.title.trim(),
+          category,
+          paymentDueDate,
           businessLine: body.businessLine,
           justification: body.justification.trim(),
           priority: body.priority ?? 'normal',
@@ -137,6 +164,7 @@ export async function POST(request) {
               unitLabel: i.unitLabel?.trim() || 'ชิ้น',
               unitPrice: Number(i.unitPrice ?? 0),
               lineTotal: i.lineTotal,
+              inventoryItemId: linkOf(items[index]),
               note: i.note?.trim() || null,
             })),
           },
