@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import {
   Ban, Banknote, CircleCheckBig, FileText, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
+import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { printHtml } from '@/components/printFrame';
 import { apiJson } from '@/components/ShopKit';
@@ -628,48 +629,20 @@ function Row({ label, value, muted }) {
 
 function ProductSearch({ onPick }) {
   const [q, setQ] = useState('');
-  const [items, setItems] = useState([]);
-  useEffect(() => {
-    const text = q.trim();
-    if (text.length < 2) {
-      setItems([]);
-      return undefined;
-    }
-    const t = setTimeout(() => {
-      fetch(`/api/products?q=${encodeURIComponent(text)}`)
-        .then(apiJson)
-        .then((d) => setItems(d.items.slice(0, 8)))
-        .catch(() => setItems([]));
-    }, 250);
-    return () => clearTimeout(t);
-  }, [q]);
   return (
-    <div className="relative">
-      <Search size={14} className="absolute start-2.5 top-[1.15rem] -translate-y-1/2 text-[var(--color-ink-muted)]" />
-      <input className="input h-9 ps-8 w-full" placeholder="ค้นด้วยชื่อสินค้า (สินค้าที่ไม่มีบาร์โค้ด)" value={q} onChange={(e) => setQ(e.target.value)} />
-      {items.length ? (
-        <ul className="absolute z-20 mt-1 w-full max-h-80 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] shadow-lg divide-y divide-[var(--color-line)]">
-          {items.map((it) => (
-            <li key={it.id}>
-              <button
-                type="button"
-                className="w-full text-start px-3 py-2 hover:bg-[var(--color-surface-muted)] text-sm flex justify-between gap-2"
-                onClick={() => {
-                  onPick(it.sku);
-                  setQ('');
-                }}
-              >
-                <span>
-                  <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{it.sku}</span>
-                  {it.name}
-                </span>
-                <span className="tnum whitespace-nowrap">{Number(it.salePrice) > 0 ? money(it.salePrice) : '—'}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <LookupInput
+      endpoint="/api/lookup/products"
+      renderItem={ProductOption}
+      className="input h-9 w-full"
+      icon={<Search size={14} />}
+      placeholder="ค้นด้วยชื่อสินค้า (สินค้าที่ไม่มีบาร์โค้ด)"
+      value={q}
+      onChange={setQ}
+      onSelect={(it) => {
+        onPick(it.sku);
+        setQ('');
+      }}
+    />
   );
 }
 
@@ -678,14 +651,14 @@ function PartnerPicker({ value, onChange, canCreate }) {
   const [list, setList] = useState([]);
   useEffect(() => {
     const text = q.trim();
-    if (text.length < 2) {
+    if (text.length < 1) {
       setList([]);
       return undefined;
     }
     const t = setTimeout(() => {
-      fetch(`/api/partners?type=customer&q=${encodeURIComponent(text)}`)
+      fetch(`/api/lookup/partners?type=customer&q=${encodeURIComponent(text)}`)
         .then(apiJson)
-        .then((d) => setList(d.partners.slice(0, 8)))
+        .then((d) => setList(d.partners))
         .catch(() => setList([]));
     }, 250);
     return () => clearTimeout(t);
@@ -730,8 +703,7 @@ function PartnerPicker({ value, onChange, canCreate }) {
           {list.map((p) => (
             <li key={p.id}>
               <button type="button" className="w-full text-start px-3 py-2 hover:bg-[var(--color-surface-muted)] text-sm" onClick={() => pick(p)}>
-                <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{p.code}</span>
-                {p.name}
+                {PartnerOption(p)}
               </button>
             </li>
           ))}

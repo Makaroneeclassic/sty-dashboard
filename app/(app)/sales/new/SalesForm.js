@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { Building2, Link2, LoaderCircle, Package, Plus, RefreshCw, Search, Trash2, TriangleAlert, Wand2, X } from 'lucide-react';
+import { Building2, LoaderCircle, Package, Plus, RefreshCw, Trash2, TriangleAlert, Wand2, X } from 'lucide-react';
 import { BUSINESS_LINES, detectBusinessLine } from '@/lib/business-line';
 import { formatBaht, toISODate } from '@/lib/thai';
 import {
@@ -16,6 +16,7 @@ import {
   DEFAULT_QUOTATION_TERMS,
 } from '@/lib/tax';
 import { UNIT_OPTIONS, UNIT_LIST_ID } from '@/lib/units';
+import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
 import { SALES_FORM_DOC_TYPES, POS_ONLY_MESSAGE } from '@/lib/pos';
 
 const EMPTY_ITEM = { name: '', description: '', quantity: 1, unitLabel: 'รายการ', unitPrice: '', discountAmount: 0, isVatExempt: false, itemId: null, sku: null };
@@ -393,7 +394,29 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
               <label className="label" htmlFor="sd-cname">
                 ชื่อลูกค้า / บริษัท <span className="text-[var(--color-danger)]">*</span>
               </label>
-              <input id="sd-cname" className="input" value={form.customerName} onChange={set('customerName')} required />
+              <LookupInput
+                id="sd-cname"
+                endpoint="/api/lookup/partners"
+                params={{ type: 'customer' }}
+                resultKey="partners"
+                renderItem={PartnerOption}
+                placeholder="พิมพ์ชื่อ รหัส เบอร์โทร หรือเลขภาษี — ลูกค้าใหม่พิมพ์ชื่อเองได้"
+                value={form.customerName}
+                onChange={(text) => setForm((f) => ({ ...f, customerName: text }))}
+                onSelect={(p) =>
+                  setForm((f) => ({
+                    ...f,
+                    customerName: p.name,
+                    customerTaxId: p.taxId ?? '',
+                    customerBranch: p.taxBranch ? (p.taxBranch === '00000' ? 'สำนักงานใหญ่' : p.taxBranch) : f.customerBranch,
+                    customerAddress: p.address ?? f.customerAddress,
+                    customerPhone: p.phone ?? f.customerPhone,
+                    customerEmail: p.email ?? f.customerEmail,
+                    contactPerson: p.contactName ?? f.contactPerson,
+                  }))
+                }
+                required
+              />
             </div>
             <div className="field">
               <label className="label" htmlFor="sd-ctax">
@@ -484,12 +507,14 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
 
                 <div className="field mb-0">
                   <label className="label" htmlFor={`m-name-${index}`}>ชื่อรายการ</label>
-                  <input
+                  <LookupInput
                     id={`m-name-${index}`}
-                    className="input"
-                    placeholder="ชื่อสินค้า/บริการ"
+                    endpoint="/api/lookup/products"
+                    renderItem={ProductOption}
+                    placeholder="พิมพ์ชื่อ รหัส หรือยิงบาร์โค้ด — หรือพิมพ์รายการบริการเอง"
                     value={item.name}
-                    onChange={(e) => updateItem(index, 'name', e.target.value)}
+                    onChange={(text) => updateItem(index, 'name', text)}
+                    onSelect={(p) => linkItem(index, productPatch(p, item))}
                   />
                   <ProductLink item={item} onPick={(patch) => linkItem(index, patch)} />
                 </div>
@@ -580,12 +605,16 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                 {items.map((item, index) => (
                   <tr key={index}>
                     <td>
-                      <input
-                        className="input mb-1"
-                        placeholder="ชื่อรายการ"
-                        value={item.name}
-                        onChange={(e) => updateItem(index, 'name', e.target.value)}
-                      />
+                      <div className="mb-1">
+                        <LookupInput
+                          endpoint="/api/lookup/products"
+                          renderItem={ProductOption}
+                          placeholder="พิมพ์ชื่อ รหัส หรือยิงบาร์โค้ด"
+                          value={item.name}
+                          onChange={(text) => updateItem(index, 'name', text)}
+                          onSelect={(p) => linkItem(index, productPatch(p, item))}
+                        />
+                      </div>
                       <ProductLink item={item} onPick={(patch) => linkItem(index, patch)} />
                       <input
                         className="input"
@@ -811,90 +840,29 @@ function Line({ label, value }) {
   );
 }
 
+/** ค่าที่เติมเมื่อเลือกสินค้าจากช่องชื่อรายการ */
+function productPatch(p, item) {
+  return {
+    itemId: p.id,
+    sku: p.sku,
+    name: p.name,
+    unitLabel: p.unit || item.unitLabel,
+    unitPrice: Number(p.salePrice) > 0 ? Number(p.salePrice) : item.unitPrice,
+  }
+}
+
 /**
- * ผูกรายการกับสินค้าในระบบ — ค้นด้วยชื่อ/รหัส/บาร์โค้ด (ยิงบาร์โค้ดใส่ช่องค้นได้)
- * ผูกแล้วแสดงรหัสสินค้า และเลิกผูกได้ (กลายเป็นรายการข้อความอิสระ เช่น ค่าขนส่งพิเศษ)
+ * ป้ายบอกว่ารายการนี้ผูกกับสินค้าในคลัง (ตัดสต็อกได้) — กดกากบาทเพื่อเลิกผูก
+ * กลายเป็นรายการข้อความอิสระ เช่น ค่าขนส่งพิเศษ (การเลือกสินค้าทำที่ช่องชื่อรายการ)
  */
 function ProductLink({ item, onPick }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const [list, setList] = useState([]);
-
-  useEffect(() => {
-    const text = q.trim();
-    if (!open || text.length < 2) {
-      setList([]);
-      return undefined;
-    }
-    const t = setTimeout(() => {
-      fetch(`/api/products?q=${encodeURIComponent(text)}`)
-        .then((r) => r.json())
-        .then((d) => setList((d.items ?? []).slice(0, 8)))
-        .catch(() => setList([]));
-    }, 250);
-    return () => clearTimeout(t);
-  }, [q, open]);
-
-  if (item.itemId) {
-    return (
-      <div className="mt-1 flex items-center gap-1.5 text-xs">
-        <span className="badge badge-ok gap-1"><Package size={11} /> {item.sku ?? 'ผูกกับสินค้าแล้ว'}</span>
-        <button type="button" className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]" onClick={() => onPick({ itemId: null, sku: null })} title="เลิกผูกกับสินค้า">
-          <X size={12} />
-        </button>
-      </div>
-    );
-  }
-  if (!open) {
-    return (
-      <button type="button" className="mt-1 text-xs text-[var(--color-brand)] inline-flex items-center gap-1" onClick={() => { setOpen(true); setQ(item.name ?? ''); }}>
-        <Link2 size={12} /> เลือกสินค้า
-      </button>
-    );
-  }
+  if (!item.itemId) return null;
   return (
-    <div className="relative mt-1">
-      <Search size={12} className="absolute start-2 top-1/2 -translate-y-1/2 text-[var(--color-ink-muted)]" />
-      <input
-        autoFocus
-        className="input h-8 ps-7 pe-7 text-xs w-full"
-        placeholder="ค้นชื่อ รหัส หรือยิงบาร์โค้ด"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') setOpen(false);
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            if (list[0]) pick(list[0]);
-          }
-        }}
-      />
-      <button type="button" className="absolute end-2 top-1/2 -translate-y-1/2 text-[var(--color-ink-muted)]" onClick={() => setOpen(false)} aria-label="ปิด">
+    <div className="mt-1 flex items-center gap-1.5 text-xs">
+      <span className="badge badge-ok gap-1"><Package size={11} /> {item.sku ?? 'ผูกกับสินค้าแล้ว'}</span>
+      <button type="button" className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]" onClick={() => onPick({ itemId: null, sku: null })} title="เลิกผูกกับสินค้า">
         <X size={12} />
       </button>
-      {list.length ? (
-        <ul className="absolute z-30 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] shadow-lg divide-y divide-[var(--color-line)]">
-          {list.map((p) => (
-            <li key={p.id}>
-              <button type="button" className="w-full text-start px-2.5 py-1.5 hover:bg-[var(--color-surface-muted)] text-xs flex justify-between gap-2" onClick={() => pick(p)}>
-                <span><span className="tnum text-[var(--color-ink-muted)] me-1.5">{p.sku}</span>{p.name}</span>
-                <span className="tnum whitespace-nowrap">{Number(p.salePrice) > 0 ? Number(p.salePrice).toLocaleString('th-TH') : '—'}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </div>
   );
-
-  function pick(p) {
-    onPick({
-      itemId: p.id,
-      sku: p.sku,
-      name: p.name,
-      unitLabel: p.unit || item.unitLabel,
-      unitPrice: Number(p.salePrice) > 0 ? Number(p.salePrice) : item.unitPrice,
-    });
-    setOpen(false);
-  }
 }

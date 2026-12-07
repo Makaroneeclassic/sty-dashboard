@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { LoaderCircle, PackagePlus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
+import { ProductOption, PartnerOption } from '@/components/LookupInput';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { Field, apiJson } from '@/components/ShopKit';
 import { summarisePurchase, PURCHASE_PAY_METHODS } from '@/lib/goods-receipt';
@@ -229,9 +230,9 @@ function SupplierPicker({ value, onChange }) {
   const [list, setList] = useState([]);
   useEffect(() => {
     const text = q.trim();
-    if (text.length < 2) return setList([]);
+    if (text.length < 1) return setList([]);
     const t = setTimeout(() => {
-      fetch(`/api/partners?type=supplier&q=${encodeURIComponent(text)}`).then(apiJson).then((d) => setList(d.partners.slice(0, 8))).catch(() => setList([]));
+      fetch(`/api/lookup/partners?type=supplier&q=${encodeURIComponent(text)}`).then(apiJson).then((d) => setList(d.partners)).catch(() => setList([]));
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
@@ -255,7 +256,7 @@ function SupplierPicker({ value, onChange }) {
           {list.map((p) => (
             <li key={p.id}>
               <button type="button" className="w-full text-start px-3 py-2 hover:bg-[var(--color-surface-muted)] text-sm" onClick={() => { onChange(p); setQ(''); }}>
-                <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{p.code}</span>{p.name}
+                {PartnerOption(p)}
               </button>
             </li>
           ))}
@@ -270,9 +271,9 @@ function ItemSearch({ onPick }) {
   const [items, setItems] = useState([]);
   useEffect(() => {
     const text = q.trim();
-    if (text.length < 2) return setItems([]);
+    if (text.length < 1) return setItems([]);
     const t = setTimeout(() => {
-      fetch(`/api/products?q=${encodeURIComponent(text)}`).then(apiJson).then((d) => setItems(d.items.slice(0, 8))).catch(() => setItems([]));
+      fetch(`/api/lookup/products?q=${encodeURIComponent(text)}`).then(apiJson).then((d) => setItems(d.items)).catch(() => setItems([]));
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
@@ -285,7 +286,7 @@ function ItemSearch({ onPick }) {
           {items.map((it) => (
             <li key={it.id}>
               <button type="button" className="w-full text-start px-3 py-2 hover:bg-[var(--color-surface-muted)] text-sm" onClick={() => { onPick(it); setQ(''); }}>
-                <span className="tnum text-xs text-[var(--color-ink-muted)] me-2">{it.sku}</span>{it.name}
+                {ProductOption(it)}
               </button>
             </li>
           ))}
