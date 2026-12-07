@@ -778,6 +778,23 @@ table th {
   white-space: pre-wrap;
 }
 
+.doc-warranty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 0.75rem;
+  break-inside: avoid;
+}
+.doc-warranty-qr {
+  width: 22mm;
+  height: 22mm;
+  flex-shrink: 0;
+}
+.doc-warranty-qr svg {
+  width: 100%;
+  height: 100%;
+}
 .doc-signs {
   display: grid;
   grid-template-columns: 1fr 1fr;

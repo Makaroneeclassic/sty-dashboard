@@ -25,6 +25,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { warrantyQr } from '@/lib/warranty';
 import { authorize } from '@/lib/session';
 import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2 } from '@/lib/tax';
 import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing } from '@/lib/pos';
@@ -286,7 +287,9 @@ export async function POST(request) {
       request,
     });
 
-    return created({ doc, received, change, depositApplied: deposit, due });
+    // QR หน้ารับประกัน — พิมพ์บนสลิปให้ลูกค้าสแกนกลับมาดูใบรับประกัน/แจ้งเคลม
+    const warrantyQrSvg = (await warrantyQr(doc).catch(() => null))?.svg ?? null;
+    return created({ doc: { ...doc, warrantyQrSvg }, received, change, depositApplied: deposit, due });
   } catch (err) {
     if (err?.userMessage) return badRequest(err.userMessage);
     return routeError('[api/pos/sales POST]', err);

@@ -21,7 +21,28 @@ export default async function AppLayout({ children }) {
 
   // ส่ง session ทั้งก้อน ไม่ใช่แค่ role — เมนูจึงสะท้อนสิทธิ์รายบุคคลที่เขียนทับไว้
   // ตรงกับที่ API จะอนุญาตจริง ไม่มีเมนูที่กดแล้วเจอ 403
-  const sections = visibleNav(session, can);
+  let sections = visibleNav(session, can);
+
+  /**
+   * ตัวเลขบนเมนู "แจ้งเคลมสินค้า" = เคลมใหม่ที่ยังไม่มีใครรับเรื่อง
+   * ลูกค้าแจ้งเคลมได้แม้ร้านไม่ได้ผูก LINE ไว้ — ตัวเลขนี้คือทางที่พนักงานรู้ว่ามีเรื่องเข้ามา
+   */
+  try {
+    if (can(session, 'sales.view') || can(session, 'pos.sell')) {
+      const allCompanies = scopeOf(session, 'sales.view') === 'all' || scopeOf(session, 'pos.sell') === 'all';
+      const newClaims = await prisma.warrantyClaim.count({
+        where: { status: 'new', ...(allCompanies ? {} : { companyId: session.companyId }) },
+      });
+      if (newClaims > 0) {
+        sections = sections.map((sec) => ({
+          ...sec,
+          items: sec.items.map((it) => (it.href === '/warranty-claims' ? { ...it, badge: newClaims } : it)),
+        }));
+      }
+    }
+  } catch {
+    // ตารางยังไม่ถูกสร้าง หรืออ่านไม่ได้ — ตัวเลขบนเมนูไม่คุ้มกับการทำให้ทุกหน้าเปิดไม่ได้
+  }
 
   // The bell counts what this user can actually act on: approvers see their
   // queue, everyone else sees their own requests still awaiting a decision.

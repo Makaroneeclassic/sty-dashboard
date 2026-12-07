@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { warrantyQr } from '@/lib/warranty';
 import { getSession, crossCompany } from '@/lib/session';
 import { serialise, isUuid } from '@/lib/json';
 import DocumentView from '@/components/DocumentView';
@@ -30,6 +31,8 @@ export default async function PrintSalesDocPage({ params }) {
   });
 
   if (!doc || doc.deletedAt) notFound();
+  // QR หน้ารับประกันบนเอกสาร A4 — เฉพาะบิลขายที่ออกแล้ว (ใบเสนอราคา/ร่าง/ยกเลิกได้ null)
+  const warranty = await warrantyQr(doc).catch(() => null);
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
 
   /**
@@ -69,6 +72,7 @@ export default async function PrintSalesDocPage({ params }) {
       <div className={`doc-stage${gate.ok ? '' : ' doc-locked'}`}>
         <DocumentView
           doc={serialise({ ...doc, issuer: doc.issuerSnapshot })}
+          warranty={warranty}
           signature={
             doc.acceptedSignature
               ? { customer: doc.acceptedSignature, customerName: doc.acceptedByName, customerDate: doc.acceptedAt }

@@ -3,6 +3,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { warrantyQr } from '@/lib/warranty';
 import { authorize } from '@/lib/session';
 import { ok, notFound, routeError, isUuid } from '@/lib/json';
 
@@ -20,7 +21,8 @@ export async function GET(request, { params }) {
       },
     });
     if (!doc) return notFound('ไม่พบบิลนี้');
-    return ok({ doc });
+    // QR หน้ารับประกันสำหรับพิมพ์บนสลิปซ้ำ — บิลที่ไม่มีหน้ารับประกัน (ใบลดหนี้) ได้ null
+    return ok({ doc: { ...doc, warrantyQrSvg: (await warrantyQr(doc))?.svg ?? null } });
   } catch (err) {
     return routeError('[api/pos/sales/:id GET]', err);
   }

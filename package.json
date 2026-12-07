@@ -115,6 +115,7 @@
     "nodemailer": "^9.0.5",
     "pdf-lib": "^1.17.1",
     "pg": "^8.23.0",
+    "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-hot-toast": "^2.6.0",

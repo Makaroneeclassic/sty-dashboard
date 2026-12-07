@@ -15,7 +15,10 @@ import { photoUrl } from '@/lib/photos';
  * ฝั่งเซิร์ฟเวอร์ เพราะการเรนเดอร์ฟอนต์ไทยพร้อมสระ–วรรณยุกต์ให้ถูกต้อง
  * เบราว์เซอร์ทำได้ดีกว่าและไม่ต้องแบก headless browser ไว้บนเซิร์ฟเวอร์
  */
-export default function DocumentView({ doc, signature }) {
+/**
+ * @param {{ warranty?: { svg: string, url: string } | null }} props warranty = QR หน้ารับประกัน (lib/warranty.js) — บิลขายเท่านั้น
+ */
+export default function DocumentView({ doc, signature, warranty = null }) {
   const meta = SALES_DOC_TYPES[doc.docType] ?? { labelTh: 'เอกสาร', labelEn: 'Document' };
   const issuer = doc.issuer ?? doc.issuerSnapshot ?? {};
   const showVat = doc.vatMode !== 'none';
@@ -230,6 +233,21 @@ export default function DocumentView({ doc, signature }) {
         <section className="doc-terms">
           <p className="doc-label">เงื่อนไข</p>
           <p>{doc.terms}</p>
+        </section>
+      ) : null}
+
+      {/* ---------- QR ใบรับประกัน (บิลขาย) ---------- */}
+      {warranty?.svg ? (
+        <section className="doc-warranty">
+          <span
+            className="doc-warranty-qr"
+            // SVG จากไลบรารี qrcode ที่สร้างจากลิงก์ของระบบเอง ไม่มีข้อความจากผู้ใช้
+            dangerouslySetInnerHTML={{ __html: warranty.svg }}
+          />
+          <div>
+            <p className="doc-label">ใบรับประกันสินค้า</p>
+            <p>สแกน QR เพื่อดูรูปใบรับประกันและแจ้งเคลมสินค้าได้ตลอด</p>
+          </div>
         </section>
       ) : null}
 

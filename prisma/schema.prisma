@@ -2806,6 +2806,8 @@ model SalesDocument {
   salesAgent      SalesAgent?            @relation(fields: [salesAgentId], references: [id], onDelete: SetNull)
   commissions     SalesCommission[]
   filmEstimates   FilmEstimate[]
+  warrantyPhotos  SalesWarrantyPhoto[]
+  warrantyClaims  WarrantyClaim[]
 
   convertedFrom SalesDocument?  @relation("DocConversion", fields: [convertedFromId], references: [id])
   partner       Partner?        @relation(fields: [partnerId], references: [id], onDelete: SetNull)
@@ -2818,6 +2820,51 @@ model SalesDocument {
   @@index([customerName])
   @@index([partnerId])
   @@map("sales_documents")
+}
+
+/// รูปใบรับประกันของผู้ผลิตที่แนบไว้กับบิล — ร้านเป็นแค่ที่รวบรวม (การรับประกันเป็นของบริษัทเจ้าของสินค้า)
+/// ลูกค้าสแกน QR บนใบเสร็จเปิดดูได้ที่ /w/<id>/<sig> โดยไม่ต้องล็อกอิน (lib/warranty.js)
+model SalesWarrantyPhoto {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  documentId  String   @db.Uuid
+  storageKey  String   @db.VarChar(500)
+  fileName    String?  @db.VarChar(255)
+  /// รายการในบิลที่รูปนี้เป็นของ (SalesDocumentItem.id) — ว่าง = ของทั้งบิล
+  itemId      String?  @db.Uuid
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@map("sales_warranty_photos")
+}
+
+/// ลูกค้าแจ้งเคลมจากหน้ารับประกัน (/w/...) — บันทึกเข้าระบบเสมอ และแจ้งกลุ่ม LINE ถ้าผูกเหตุการณ์ warranty_claim ไว้
+model WarrantyClaim {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  documentId   String    @db.Uuid
+  customerName String    @db.VarChar(150)
+  phone        String    @db.VarChar(50)
+  symptom      String    @db.Text
+  /// รูปที่ลูกค้าแนบ — [{ key, name }]
+  photos       Json?
+  /// new | in_progress | done | rejected — ดู CLAIM_STATUS ใน lib/warranty.js
+  status       String    @default("new") @db.VarChar(20)
+  staffNote    String?   @db.Text
+  handledById  String?   @db.Uuid
+  handledAt    DateTime? @db.Timestamptz(3)
+  ip           String?   @db.VarChar(64)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  document SalesDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status])
+  @@index([documentId])
+  @@map("warranty_claims")
 }
 
 /// การติดตามหนี้หนึ่งครั้ง — โทร ส่งไลน์ ส่งอีเมล หรือไปพบ

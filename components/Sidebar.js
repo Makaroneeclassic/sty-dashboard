@@ -80,6 +80,11 @@ export default function Sidebar({ sections, companyName, companyLogoUrl, roleLab
                       >
                         <Icon size={17} strokeWidth={active ? 2.2 : 1.8} className="shrink-0" />
                         <span className="truncate">{item.label}</span>
+                        {item.badge ? (
+                          <span className="ms-auto shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-[var(--color-danger)] text-white text-[0.6875rem] font-semibold grid place-items-center tnum">
+                            {item.badge > 99 ? '99+' : item.badge}
+                          </span>
+                        ) : null}
                       </Link>
                     </li>
                   );

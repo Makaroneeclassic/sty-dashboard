@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, ExternalLink, PenLine } from 'lucide-react';
 import { prisma } from '@/lib/db';
+import { warrantyQr } from '@/lib/warranty';
 import { getSession, crossCompany } from '@/lib/session';
 import { can } from '@/lib/rbac';
 import { serialise, isUuid } from '@/lib/json';
@@ -18,6 +19,8 @@ import WhtCertificatePanel from './WhtCertificatePanel';
 import SalesAgentPanel from './SalesAgentPanel';
 import FollowUpPanel from './FollowUpPanel';
 import HistoryPanel from './HistoryPanel';
+import WarrantyPanel from '@/components/WarrantyPanel';
+import { hasWarrantyPage } from '@/lib/warranty';
 import { editability } from '@/lib/sales-edit';
 import { buildTimeline } from '@/lib/sales-timeline';
 import { formatDateTimeTh, formatBaht } from '@/lib/thai';
@@ -66,6 +69,8 @@ export default async function SalesDetailPage({ params }) {
   });
 
   if (!doc || doc.deletedAt) notFound();
+  // QR หน้ารับประกันบนเอกสาร A4 — เฉพาะบิลขายที่ออกแล้ว (ใบเสนอราคา/ร่าง/ยกเลิกได้ null)
+  const warranty = await warrantyQr(doc).catch(() => null);
   // เห็นใบของบริษัทอื่นได้เมื่อสิทธิ์ "ดูเอกสารขาย" มีขอบเขตทุกบริษัท
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
 
@@ -350,6 +355,13 @@ export default async function SalesDetailPage({ params }) {
           </Card>
         ) : null}
 
+        {/* ---- ใบรับประกัน (บิลขายที่ออกแล้ว) — ลูกค้าสแกน QR บนใบเสร็จมาดูได้ ---- */}
+        {hasWarrantyPage(doc) ? (
+          <div className="mt-5">
+            <WarrantyPanel documentId={doc.id} items={doc.items.map((i) => ({ id: i.id, name: i.name }))} />
+          </div>
+        ) : null}
+
         {/* ---- ประวัติการเปลี่ยนแปลง — โหลดเมื่อกางเท่านั้น ---- */}
         <HistoryPanel documentId={doc.id} />
 
@@ -370,6 +382,7 @@ export default async function SalesDetailPage({ params }) {
       <div className="doc-stage mt-5 rounded-xl">
         <DocumentView
           doc={serialise({ ...doc, issuer: doc.issuerSnapshot })}
+          warranty={warranty}
           signature={
             doc.acceptedSignature
               ? { customer: doc.acceptedSignature, customerName: doc.acceptedByName, customerDate: doc.acceptedAt }

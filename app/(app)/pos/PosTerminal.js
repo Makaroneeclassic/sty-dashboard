@@ -8,6 +8,7 @@ import {
   Ban, Banknote, CircleCheckBig, FileText, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
+import WarrantyPanel from '@/components/WarrantyPanel';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import { printHtml } from '@/components/printFrame';
 import { apiJson } from '@/components/ShopKit';
@@ -611,6 +612,12 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                 บิลถัดไป (Esc)
               </button>
             </div>
+            {/* แนบรูปใบรับประกันตอนส่งของให้ลูกค้า — QR บนสลิปพาลูกค้ามาดูรูปนี้ */}
+            <WarrantyPanel
+              compact
+              documentId={result.doc.id}
+              items={(result.doc.items ?? []).map((i) => ({ id: i.id, name: i.name }))}
+            />
           </div>
         </div>
       ) : null}
