@@ -3,7 +3,7 @@ import CompanyHeading from '@/components/CompanyHeading';
 import CostCenterSelect from '@/components/CostCenterSelect';
 import { listBusinessLines } from '@/lib/business/registry';
 import { notFound } from 'next/navigation';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, PackagePlus } from 'lucide-react';
 import { prisma } from '@/lib/db';
 import { getSession } from '@/lib/session';
 import { can } from '@/lib/rbac';
@@ -115,6 +115,15 @@ export default async function PurchaseDetailPage({ params }) {
         </div>
 
         <PurchaseActions id={row.id} companyId={row.companyId} actions={serialise(actions)} />
+        {/* ของเข้าคลัง: สต็อกเพิ่มผ่านใบรับสินค้าเท่านั้น — ปุ่มนี้เติมรายการจากใบขอซื้อให้ */}
+        {['approved', 'ordered', 'received'].includes(row.status) &&
+        row.companyId === session.companyId &&
+        can(session, 'receiving.manage') &&
+        row.items.some((i) => i.inventoryItemId) ? (
+          <Link href={`/purchases/new?fromPr=${row.id}`} className="btn btn-secondary btn-sm mt-2">
+            <PackagePlus size={15} /> สร้างใบรับสินค้า (เพิ่มสต็อก)
+          </Link>
+        ) : null}
       </div>
 
       <div className="grid gap-5 md:grid-cols-2">

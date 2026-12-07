@@ -14,11 +14,12 @@ const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDig
 const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
 let seq = 0;
 
-export default function ReceiveForm({ vatRegistered, vatRate }) {
+export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) {
   const router = useRouter();
   const [supplier, setSupplier] = useState(null);
-  const [head, setHead] = useState({ supplierInvoiceNo: '', supplierInvoiceDate: todayIso(), issueDate: todayIso(), paymentTerm: 'credit', vatMode: vatRegistered ? 'exclusive' : 'none', discountAmount: '', note: '', method: 'transfer', reference: '' });
-  const [lines, setLines] = useState([]);
+  const [head, setHead] = useState({ supplierInvoiceNo: '', supplierInvoiceDate: todayIso(), issueDate: todayIso(), paymentTerm: 'credit', vatMode: vatRegistered ? 'exclusive' : 'none', discountAmount: '', note: prefill?.note ?? '', method: 'transfer', reference: '' });
+  // เปิดจากใบขอซื้อ — รายการตั้งต้นจากใบนั้น (หน้า /purchases/new?fromPr=)
+  const [lines, setLines] = useState(() => (prefill?.lines ?? []).map((l) => ({ ...l, key: `p${(seq += 1)}`, discountAmount: 0 })));
   const [busy, setBusy] = useState(false);
   const scanRef = useRef(null);
   const setH = (k) => (e) => setHead((h) => ({ ...h, [k]: e.target.value }));
