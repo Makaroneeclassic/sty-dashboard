@@ -708,6 +708,8 @@ table th {
   display: block;
   font-size: 8.5pt;
   color: var(--paper-soft);
+  /* คำอธิบายหลายบรรทัดจากฟอร์ม — ขึ้นบรรทัดตามที่พิมพ์ไว้ */
+  white-space: pre-line;
 }
 
 .doc-summary {

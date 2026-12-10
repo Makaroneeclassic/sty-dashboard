@@ -1,13 +1,14 @@
 import { getSession } from '@/lib/session';
-import SalesList from '../SalesList';
+import SalesList, { AWAITING_APPROVAL_TAB } from '../SalesList';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'ใบเสนอราคา' };
 
 const TABS = [
+  { key: AWAITING_APPROVAL_TAB, label: 'รออนุมัติ' },
   { key: 'sent', label: 'ส่งแล้ว' },
   { key: 'accepted', label: 'ลูกค้ายืนยัน' },
-  { key: 'converted', label: 'แปลงเป็นใบเสร็จ' },
+  { key: 'converted', label: 'ออกใบแจ้งหนี้ / เปิดบิลแล้ว' },
   { key: 'rejected', label: 'ลูกค้าปฏิเสธ' },
   { key: 'draft', label: 'ร่าง' },
   { key: 'all', label: 'ทั้งหมด' },

@@ -341,6 +341,7 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
                       <div className="mb-1">
                         <LookupInput
                           endpoint="/api/lookup/products"
+                    scan
                           params={{ company: form.companyId }}
                           renderItem={ProductOption}
                           placeholder={stockCategory ? 'พิมพ์ชื่อ รหัส หรือบาร์โค้ด แล้วเลือกจากคลัง' : 'ชื่อสินค้า — พิมพ์เพื่อเลือกจากคลัง หรือพิมพ์เอง'}

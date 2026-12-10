@@ -17,6 +17,7 @@ import { documentEmail, isEmail, mailerStatus, sendMail } from '@/lib/mailer';
 import { buildEtaxXml, canIssueEtax, etaxFileName } from '@/lib/etax';
 import { formatBaht } from '@/lib/thai';
 import { writeAudit } from '@/lib/audit';
+import { executiveSignatureGate } from '@/lib/sales-approval';
 import { ok, badRequest, notFound, forbidden, fail, readJson, routeError } from '@/lib/json';
 
 const SHARE_TTL_DAYS = 60;
@@ -63,6 +64,10 @@ export async function POST(request, { params }) {
     });
     if (!doc || doc.deletedAt) return notFound('ไม่พบเอกสารนี้');
     if (!ownsCompany(session, doc.companyId, 'sales.view')) return forbidden();
+
+    // ใบเสนอราคา/ใบแจ้งหนี้ต้องอนุมัติก่อนถึงมือลูกค้า (lib/sales-approval.js)
+    const gate = executiveSignatureGate(doc, 'ส่งอีเมลให้ลูกค้า');
+    if (!gate.ok) return badRequest(gate.reason);
 
     const to = (body?.to ?? doc.customerEmail ?? '').trim();
     if (!isEmail(to)) return badRequest('กรุณาระบุอีเมลลูกค้าให้ถูกต้อง');

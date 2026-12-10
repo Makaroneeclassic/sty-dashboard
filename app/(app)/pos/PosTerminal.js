@@ -10,6 +10,7 @@ import {
 import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
 import WarrantyPanel from '@/components/WarrantyPanel';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
+import CameraScanButton from '@/components/CameraScanButton';
 import { printHtml } from '@/components/printFrame';
 import { apiJson } from '@/components/ShopKit';
 import { summariseDocument } from '@/lib/tax';
@@ -275,7 +276,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
         <div className="rounded-xl border border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)] px-4 py-3 space-y-2 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              กำลังเปิดบิลจากใบเสนอราคา{' '}
+              กำลังเปิดบิลจาก{quote.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'}{' '}
               <Link href={`/sales/${quote.id}`} className="font-semibold underline tnum">{quote.docNumber}</Link>
               {' '}— ตรวจรายการ แก้จำนวน/ราคาได้ แล้วชำระเงินตามปกติ
             </span>
@@ -294,11 +295,11 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             </button>
           </div>
           {quote.paidAmount > 0 ? (
-            <p>รับเงินมัดจำไว้แล้ว <b className="tnum">{money(quote.paidAmount)}</b> บาท — ระบบหักจากยอดที่ต้องรับให้</p>
+            <p>รับเงิน{quote.docType === 'invoice' ? 'ตามใบแจ้งหนี้' : 'มัดจำ'}ไว้แล้ว <b className="tnum">{money(quote.paidAmount)}</b> บาท — ระบบหักจากยอดที่ต้องรับให้</p>
           ) : null}
           {quote.unlinked.length ? (
             <div className="rounded-lg bg-[var(--color-warn-soft)] px-3 py-2">
-              <b>รายการในใบเสนอราคาที่ยังไม่ได้ผูกสินค้า ({quote.unlinked.length})</b> — ไม่ได้ใส่ในบิลให้ ยิงหรือค้นสินค้าที่ตรงกันเพิ่มเอง:
+              <b>รายการใน{quote.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'}ที่ยังไม่ได้ผูกสินค้า ({quote.unlinked.length})</b> — ไม่ได้ใส่ในบิลให้ ยิงหรือค้นสินค้าที่ตรงกันเพิ่มเอง:
               <ul className="mt-1 list-disc ps-5">
                 {quote.unlinked.map((u, i) => (
                   <li key={i}>
@@ -331,6 +332,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                     }
                   }}
                 />
+                {/* มือถือ/แท็บเล็ตที่ไม่มีเครื่องยิง — กล้องสแกนต่อเนื่อง ทีละชิ้นเข้าบิล */}
+                <CameraScanButton onDetect={lookup} continuous className="btn btn-secondary h-11 px-3" title="สแกนด้วยกล้อง" />
               </div>
               <ProductSearch onPick={(sku) => lookup(sku)} />
             </div>
@@ -442,6 +445,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
               <div className="grid grid-cols-2 gap-1.5">
                 {Object.values(POS_BILL_TYPES)
                   .filter((b) => !b.tax || company.vatRegistered)
+                  // เปิดจากใบแจ้งหนี้ = ลูกค้ามาจ่ายตามใบแจ้งหนี้ ออกได้แต่ใบเสร็จ (ขายเชื่อซ้ำไม่ได้)
+                  .filter((b) => !(quote?.docType === 'invoice' && b.credit))
                   .map((b) => (
                     <button
                       key={b.docType}
@@ -588,7 +593,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             {Number(result.change) > 0 ? <div className="text-3xl font-bold tnum">ทอน {money(result.change)}</div> : null}
             {result.quotation ? (
               <p className="text-xs text-[var(--color-ink-muted)]">
-                ออกจากใบเสนอราคา{' '}
+                ออกจาก{result.quotation.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'}{' '}
                 <Link href={`/sales/${result.quotation.id}`} className="underline tnum">{result.quotation.docNumber}</Link>
                 {result.depositApplied > 0 ? ` · หักมัดจำ ${money(result.depositApplied)}` : ''}
               </p>

@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import JsBarcode from 'jsbarcode';
 import { LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2 } from 'lucide-react';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
+import CameraScanButton from '@/components/CameraScanButton';
 import { printHtml, escapeHtml } from '@/components/printFrame';
 import { Field, apiJson } from '@/components/ShopKit';
 
@@ -209,6 +210,7 @@ export default function LabelStudio({ initialAddId }) {
                   }
                 }}
               />
+              <CameraScanButton onDetect={lookup} continuous className="btn btn-secondary h-10 px-3" title="สแกนด้วยกล้อง" />
               {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
             </div>
             <div className="relative">

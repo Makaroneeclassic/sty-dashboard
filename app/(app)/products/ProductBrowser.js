@@ -8,6 +8,7 @@ import { Barcode, LoaderCircle, Plus, Printer, ScanBarcode, Trash2 } from 'lucid
 import { formatBaht } from '@/lib/thai';
 import { TAX_TYPES } from '@/lib/shop';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
+import CameraScanButton from '@/components/CameraScanButton';
 import { Dialog, Field, SearchBox, ServerPager, apiJson, useQueryUpdater } from '@/components/ShopKit';
 
 /**
@@ -190,6 +191,14 @@ function ScanBar({ onFound, onFallbackSearch }) {
           autoComplete="off"
           inputMode="text"
           aria-label="ช่องยิงบาร์โค้ด"
+        />
+        <CameraScanButton
+          onDetect={(code) => {
+            setCode(code);
+            lookup(code);
+          }}
+          className="btn btn-secondary h-11 px-3"
+          title="สแกนด้วยกล้อง"
         />
         <button type="submit" className="btn btn-primary" disabled={busy || !code.trim()}>
           ค้นหา

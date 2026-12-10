@@ -6,6 +6,8 @@ import toast from 'react-hot-toast';
 import { LoaderCircle, PackagePlus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
 import { ProductOption, PartnerOption } from '@/components/LookupInput';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
+import CameraScanButton from '@/components/CameraScanButton';
+import PurchaseBillFiles, { uploadBillFiles } from '@/components/PurchaseBillFiles';
 import { Field, apiJson } from '@/components/ShopKit';
 import { summarisePurchase, PURCHASE_PAY_METHODS } from '@/lib/goods-receipt';
 import { useEffect } from 'react';
@@ -17,6 +19,8 @@ let seq = 0;
 export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) {
   const router = useRouter();
   const [supplier, setSupplier] = useState(null);
+  /** รูปบิลที่เลือกไว้ก่อนบันทึก — อัปโหลดหลังได้เลขที่ใบ */
+  const [billFiles, setBillFiles] = useState([]);
   const [head, setHead] = useState({ supplierInvoiceNo: '', supplierInvoiceDate: todayIso(), issueDate: todayIso(), paymentTerm: 'credit', vatMode: vatRegistered ? 'exclusive' : 'none', discountAmount: '', note: prefill?.note ?? '', method: 'transfer', reference: '', dueDate: '', payToAccount: '' });
   // แก้วันครบกำหนดเองแล้ว — เปลี่ยนผู้จำหน่าย/วันที่รับของทีหลังก็ไม่คิดทับให้
   const [dueTouched, setDueTouched] = useState(false);
@@ -102,6 +106,14 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
         })
       );
       toast.success(`บันทึก ${doc.docNumber} แล้ว — สต็อกเข้าคลัง`);
+      // ใบรับบันทึกแล้ว — แนบบิลไม่สำเร็จไม่ควรทำให้ทั้งใบดูเหมือนล้มเหลว แนบซ้ำได้ที่หน้ารายละเอียด
+      if (billFiles.length) {
+        try {
+          await uploadBillFiles(doc.id, billFiles.map((b) => b.file));
+        } catch (err) {
+          toast.error(`แนบรูปบิลไม่สำเร็จ (${err.message}) — แนบใหม่ได้ที่หน้ารายละเอียด`);
+        }
+      }
       router.push(`/purchases/${doc.id}`);
     } catch (err) {
       toast.error(err.message);
@@ -145,6 +157,7 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
                   }
                 }}
               />
+              <CameraScanButton onDetect={lookup} continuous className="btn btn-secondary h-11 px-3" title="สแกนด้วยกล้อง" />
             </div>
             <ItemSearch onPick={addItem} />
           </div>
@@ -267,6 +280,7 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
               />
             </label>
             <textarea className="input min-h-14 text-sm" placeholder="หมายเหตุ" value={head.note} onChange={setH('note')} />
+            <PurchaseBillFiles compact pending={billFiles} onPendingChange={setBillFiles} />
             <button type="button" className="btn btn-primary w-full h-11" onClick={submit} disabled={busy || !supplier || !lines.length}>
               {busy ? <LoaderCircle size={16} className="animate-spin" /> : <PackagePlus size={16} />} บันทึกรับสินค้า
             </button>

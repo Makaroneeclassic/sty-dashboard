@@ -29,7 +29,14 @@ export default async function PurchasesPage({ searchParams }) {
   const unpaidWhere = { companyId, status: { in: ['received', 'partial'] } };
 
   const [docs, total, unpaid, overdue] = await Promise.all([
-    prisma.purchaseDocument.findMany({ where, orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }], skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
+    prisma.purchaseDocument.findMany({
+      where,
+      // นับไฟล์บิลที่แนบ — ใบที่ยังไม่มีบิลติดป้ายให้ตามเก็บ
+      include: { _count: { select: { attachments: true } } },
+      orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    }),
     prisma.purchaseDocument.count({ where }),
     prisma.purchaseDocument.aggregate({ where: unpaidWhere, _sum: { grandTotal: true, paidAmount: true }, _count: { _all: true } }),
     prisma.purchaseDocument.aggregate({ where: { ...unpaidWhere, dueDate: { lt: today } }, _sum: { grandTotal: true, paidAmount: true }, _count: { _all: true } }),

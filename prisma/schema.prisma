@@ -2405,6 +2405,8 @@ model PurchaseDocument {
   supplier Partner?               @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   items    PurchaseDocumentItem[]
   payments PurchasePayment[]
+  /// รูป/ไฟล์บิลตัวจริงที่มากับสินค้า (ใบส่งของ · ใบกำกับภาษีซื้อ)
+  attachments PurchaseAttachment[]
 
   @@unique([companyId, docNumber])
   @@unique([companyId, sourceSystem, sourceRef])
@@ -2413,6 +2415,24 @@ model PurchaseDocument {
   @@index([companyId, dueDate])
   @@index([issueDate])
   @@map("purchase_documents")
+}
+
+/// รูป/PDF ของบิลตัวจริงจากผู้จำหน่ายที่แนบกับใบรับสินค้า — หลักฐานตอนตั้งจ่ายและตอนบัญชีตรวจ
+model PurchaseAttachment {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  documentId  String   @db.Uuid
+  storageKey  String   @db.VarChar(500)
+  fileName    String?  @db.VarChar(255)
+  mimeType    String?  @db.VarChar(100)
+  sizeBytes   Int?
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  document PurchaseDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@map("purchase_attachments")
 }
 
 model PurchaseDocumentItem {

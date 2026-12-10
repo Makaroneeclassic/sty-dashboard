@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
+import CameraScanButton from './CameraScanButton';
 
 /**
  * ช่องพิมพ์ที่ขึ้นรายการให้เลือกระหว่างพิมพ์ — ใช้กับชื่อสินค้า ลูกค้า ผู้จำหน่าย ทุกหน้า
@@ -19,6 +20,7 @@ import { LoaderCircle } from 'lucide-react';
  * @param {(item: object) => void} props.onSelect เลือกจากรายการ
  * @param {'items'|'partners'} [props.resultKey]
  * @param {(item: object) => React.ReactNode} [props.renderItem]
+ * @param {boolean} [props.scan] มีปุ่มกล้องสแกนบาร์โค้ด (มือถือ) — อ่านได้แล้วค้นให้ และเลือกให้เลยถ้ารหัสตรงตัว
  */
 export default function LookupInput({
   endpoint,
@@ -36,6 +38,7 @@ export default function LookupInput({
   disabled = false,
   required = false,
   icon = null,
+  scan = false,
 }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState([]);
@@ -43,6 +46,7 @@ export default function LookupInput({
   const [loading, setLoading] = useState(false);
   const boxRef = useRef(null);
   const typedRef = useRef(false);
+  const autoPickRef = useRef(null);
   const listId = useId();
   const paramKey = JSON.stringify(params ?? {});
 
@@ -61,7 +65,16 @@ export default function LookupInput({
         const qs = new URLSearchParams({ q: text, ...JSON.parse(paramKey) });
         const res = await fetch(`${endpoint}?${qs}`, { signal: ctrl.signal });
         const data = await res.json();
-        setList(Array.isArray(data?.[resultKey]) ? data[resultKey] : []);
+        const rows = Array.isArray(data?.[resultKey]) ? data[resultKey] : [];
+        // สแกนด้วยกล้องแล้วรหัสตรงกับตัวแรกเป๊ะ — เลือกให้เลย ไม่ต้องแตะรายการอีกครั้ง
+        const scanned = autoPickRef.current;
+        autoPickRef.current = null;
+        const first = rows[0];
+        if (scanned && first && [first.sku, first.barcode, first.code].some((v) => v && String(v).toLowerCase() === scanned.toLowerCase())) {
+          pick(first);
+          return;
+        }
+        setList(rows);
         setCursor(-1);
       } catch (err) {
         if (err?.name !== 'AbortError') setList([]);
@@ -83,6 +96,13 @@ export default function LookupInput({
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
+
+  function onScan(code) {
+    typedRef.current = true;
+    autoPickRef.current = code;
+    setOpen(true);
+    onChange?.(code);
+  }
 
   function pick(item) {
     typedRef.current = false;
@@ -118,7 +138,7 @@ export default function LookupInput({
       ) : null}
       <input
         id={id}
-        className={`${className} ${icon ? 'ps-8' : ''}`}
+        className={`${className} ${icon ? 'ps-8' : ''} ${scan ? 'pe-11' : ''}`}
         value={value ?? ''}
         placeholder={placeholder}
         autoFocus={autoFocus}
@@ -138,7 +158,19 @@ export default function LookupInput({
         onKeyDown={onKeyDown}
       />
       {loading ? (
-        <LoaderCircle size={14} className="absolute end-2.5 top-1/2 -translate-y-1/2 animate-spin text-[var(--color-ink-muted)]" />
+        <LoaderCircle
+          size={14}
+          className={`absolute ${scan ? 'end-11' : 'end-2.5'} top-1/2 -translate-y-1/2 animate-spin text-[var(--color-ink-muted)]`}
+        />
+      ) : null}
+      {scan && !disabled ? (
+        <span className="absolute end-1 top-1/2 -translate-y-1/2">
+          <CameraScanButton
+            onDetect={onScan}
+            className="btn btn-ghost btn-sm h-8 px-2 text-[var(--color-ink-muted)]"
+            title="สแกนบาร์โค้ดด้วยกล้อง"
+          />
+        </span>
       ) : null}
       {showList ? (
         <ul

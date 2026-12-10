@@ -45,7 +45,8 @@ async function loadQuotation(session, id, showCost) {
   if (!id) return { data: null, notice: null };
   if (!isUuid(id)) return { data: null, notice: { tone: 'danger', text: 'ลิงก์ใบเสนอราคาไม่ถูกต้อง' } };
   const q = await prisma.salesDocument.findFirst({
-    where: { id, companyId: session.companyId, docType: 'quotation', deletedAt: null },
+    // ใบแจ้งหนี้ที่ยังไม่ตัดสต็อกเปิดบิลได้เหมือนใบเสนอราคา (ใบเสนอราคา → ใบแจ้งหนี้ → ใบเสร็จ)
+    where: { id, companyId: session.companyId, deletedAt: null, OR: [{ docType: 'quotation' }, { docType: 'invoice', stockPosted: false }] },
     include: {
       items: {
         orderBy: { sortOrder: 'asc' },
@@ -55,10 +56,11 @@ async function loadQuotation(session, id, showCost) {
       partner: { include: { addresses: { where: { isDefault: true }, take: 1 } } },
     },
   });
-  if (!q) return { data: null, notice: { tone: 'danger', text: 'ไม่พบใบเสนอราคานี้' } };
-  const link = { href: `/sales/${q.id}`, label: `ดูใบเสนอราคา ${q.docNumber}` };
+  if (!q) return { data: null, notice: { tone: 'danger', text: 'ไม่พบใบเสนอราคา/ใบแจ้งหนี้นี้' } };
+  const kind = q.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา';
+  const link = { href: `/sales/${q.id}`, label: `ดู${kind} ${q.docNumber}` };
   if (q.status === 'cancelled') {
-    return { data: null, notice: { tone: 'danger', text: `ใบเสนอราคา ${q.docNumber} ถูกยกเลิกแล้ว เปิดบิลไม่ได้`, link } };
+    return { data: null, notice: { tone: 'danger', text: `${kind} ${q.docNumber} ถูกยกเลิกแล้ว เปิดบิลไม่ได้`, link } };
   }
   if (q.convertedTo.length) {
     const bill = q.convertedTo[0];
@@ -66,7 +68,7 @@ async function loadQuotation(session, id, showCost) {
       data: null,
       notice: {
         tone: 'warn',
-        text: `ใบเสนอราคา ${q.docNumber} เปิดบิลไปแล้ว (${bill.docNumber}) — ไม่เปิดซ้ำเพื่อกันขายซ้ำ`,
+        text: `${kind} ${q.docNumber} ${q.docType === 'quotation' ? 'ออกใบแจ้งหนี้หรือเปิดบิล' : 'เปิดบิล'}ไปแล้ว (${bill.docNumber}) — ไม่เปิดซ้ำเพื่อกันขายซ้ำ`,
         link: { href: `/sales/${bill.id}`, label: `ดูบิล ${bill.docNumber}` },
       },
     };
@@ -97,6 +99,7 @@ async function loadQuotation(session, id, showCost) {
     data: {
       id: q.id,
       docNumber: q.docNumber,
+      docType: q.docType,
       paidAmount: Number(q.paidAmount ?? 0),
       discountAmount: Number(q.discountAmount ?? 0),
       lines,

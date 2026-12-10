@@ -4,17 +4,12 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
-import { Ban, Check, Copy, FileCheck, FileCode, Link2, Link2Off, LoaderCircle, Mail, PenLine, Receipt, Send, ShoppingBasket, TriangleAlert, X } from 'lucide-react';
-import {
-  EXEC_SIGNATURE_DOC_TYPES,
-  EXEC_SIGNATURE_THRESHOLD,
-  executiveSignatureGate,
-  requiresExecutiveSignature,
-} from '@/lib/sales-approval';
+import { Ban, BadgeCheck, Check, Copy, FileCheck, FileCode, FileText, Link2, Link2Off, LoaderCircle, Mail, PenLine, Receipt, Send, ShoppingBasket, TriangleAlert, X } from 'lucide-react';
+import { EXEC_SIGNATURE_DOC_TYPES, executiveSignatureGate, requiresExecutiveSignature } from '@/lib/sales-approval';
 import { SALES_DOC_TYPES, CUSTOMER_SIGN } from '@/lib/tax';
 import { BUSINESS_LINES } from '@/lib/business-line';
 import { formatDateTimeTh } from '@/lib/thai';
-import { SALES_ISSUE_VIA_POS, posFromQuotation } from '@/lib/pos';
+import { SALES_ISSUE_VIA_POS, posFromQuotation, posBillable } from '@/lib/pos';
 
 /**
  * ปุ่มดำเนินการบนเอกสารขาย
@@ -43,6 +38,9 @@ export default function SalesActions({
   approvalEnabled,
   internalSignedAt,
   internalSignerName,
+  internalSignerNote = null,
+  stockPosted = false,
+  canApprove = false,
   serviceDate = null,
   jobServiceDate = null,
   recognition = null,
@@ -53,7 +51,6 @@ export default function SalesActions({
   const router = useRouter();
   const [busy, setBusy] = useState(null);
   const [shareUrl, setShareUrl] = useState(null);
-  const [approvalUrl, setApprovalUrl] = useState(null);
   const [digitalSign, setDigitalSign] = useState(Boolean(useDigitalSignature));
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
@@ -89,10 +86,22 @@ export default function SalesActions({
    * ใบใหญ่ต้องให้ผู้บริหารเซ็นจริง — อ่านกติกาจาก lib/sales-approval.js ตัวเดียว
    * กับที่ฝั่งเซิร์ฟเวอร์ใช้ ปุ่มที่เห็นจึงตรงกับสิ่งที่ทำได้จริงเสมอ
    */
-  const docShape = { docType, grandTotal: Number(grandTotal ?? 0), internalSignedAt };
+  const docShape = {
+    docType,
+    status,
+    stockPosted,
+    acceptedAt: accepted ? true : null,
+    grandTotal: Number(grandTotal ?? 0),
+    internalSignedAt,
+  };
   const needsExec = requiresExecutiveSignature(docShape);
   const execGate = executiveSignatureGate(docShape, 'ทำขั้นตอนนี้');
   const execBlocked = !execGate.ok;
+  /** ใบนี้ใช้ระบบอนุมัติ (ใบเสนอราคา · ใบแจ้งหนี้ที่ไม่ได้มาจาก POS) แทนการติ๊กลายเซ็นเอง */
+  const approvalDoc = EXEC_SIGNATURE_DOC_TYPES.includes(docType) && !stockPosted;
+  /** เปิดบิลใบเสร็จต่อที่ POS — ใบเสนอราคา และใบแจ้งหนี้ที่ยังไม่ตัดสต็อก */
+  const viaPos = posBillable({ docType, stockPosted });
+  const liveConverted = convertedTo.filter((c) => c.status !== 'cancelled');
 
   async function act(action, extra = {}) {
     setBusy(action);
@@ -141,17 +150,23 @@ export default function SalesActions({
     router.refresh();
   }
 
-  async function requestApproval() {
-    const data = await act('approvalLink');
-    if (!data?.url) return;
-    setApprovalUrl(data.url);
-    try {
-      await navigator.clipboard.writeText(data.url);
-      toast.success('สร้างลิงก์และคัดลอกแล้ว — ส่งให้ผู้บริหารได้เลย');
-    } catch {
-      toast.success('สร้างลิงก์แล้ว — กดคัดลอกด้านล่าง');
+  async function approve() {
+    if (!confirm('อนุมัติใบนี้และประทับลายเซ็นผู้มีอำนาจของบริษัท?')) return;
+    const data = await act('approve');
+    if (data) {
+      toast.success(data.message ?? 'อนุมัติแล้ว');
+      router.refresh();
     }
-    router.refresh();
+  }
+
+  async function toInvoice() {
+    if (!confirm('ออกใบแจ้งหนี้จากใบเสนอราคานี้? (ยังไม่ตัดสต็อก — ตัดตอนเปิดบิลใบเสร็จที่ POS)')) return;
+    const data = await act('toInvoice');
+    if (data?.document) {
+      toast.success(`ออกใบแจ้งหนี้เลขที่ ${data.document.docNumber} แล้ว`);
+      router.push(`/sales/${data.document.id}`);
+      router.refresh();
+    }
   }
 
   async function convert() {
@@ -245,7 +260,12 @@ export default function SalesActions({
 
       <div className="flex flex-wrap items-center gap-2">
         {canIssue && status === 'draft' ? (
-          <button className="btn btn-primary btn-sm" onClick={async () => { if (await act('send')) { toast.success('ทำเครื่องหมายว่าส่งแล้ว'); router.refresh(); } }} disabled={Boolean(busy)}>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={async () => { if (await act('send')) { toast.success('ทำเครื่องหมายว่าส่งแล้ว'); router.refresh(); } }}
+            disabled={Boolean(busy) || execBlocked}
+            title={execBlocked ? execGate.reason : undefined}
+          >
             {busy === 'send' ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}
             ทำเครื่องหมายว่าส่งแล้ว
           </button>
@@ -265,7 +285,12 @@ export default function SalesActions({
         ) : null}
 
         {canShare && !finished ? (
-          <button className="btn btn-secondary btn-sm" onClick={() => setEmailing(true)} disabled={Boolean(busy)}>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setEmailing(true)}
+            disabled={Boolean(busy) || execBlocked}
+            title={execBlocked ? execGate.reason : undefined}
+          >
             <Mail size={15} /> ส่งอีเมลให้ลูกค้า
           </button>
         ) : null}
@@ -306,7 +331,15 @@ export default function SalesActions({
         ) : null}
 
         {/* ร้านที่ออกบิลที่ POS: ใบเสนอราคาเปิดบิลต่อใน POS (ตัดสต็อก) แทนการแปลงตรงนี้ */}
-        {SALES_ISSUE_VIA_POS && isQuotation && canSell && convertedTo.length === 0 && status !== 'cancelled' ? (
+        {/* ใบเสนอราคา → ใบแจ้งหนี้ (ลูกค้ายืนยันแล้ว) — ใบแจ้งหนี้ไม่ตัดสต็อก ตัดตอนออกใบเสร็จที่ POS */}
+        {isQuotation && canIssue && accepted && liveConverted.length === 0 && status !== 'cancelled' ? (
+          <button className="btn btn-secondary btn-sm" onClick={toInvoice} disabled={Boolean(busy)}>
+            {busy === 'toInvoice' ? <LoaderCircle size={15} className="animate-spin" /> : <FileText size={15} />}
+            ออกใบแจ้งหนี้
+          </button>
+        ) : null}
+
+        {viaPos && canSell && liveConverted.length === 0 && status !== 'cancelled' ? (
           <span className="inline-flex flex-col">
             <Link href={posFromQuotation(id)} className="btn btn-primary btn-sm">
               <ShoppingBasket size={15} /> เปิดบิลใน POS
@@ -319,7 +352,7 @@ export default function SalesActions({
           </span>
         ) : null}
 
-        {canConvert && !(SALES_ISSUE_VIA_POS && isQuotation) ? (
+        {canConvert && !viaPos ? (
           <button className="btn btn-primary btn-sm" onClick={convert} disabled={Boolean(busy)}>
             {busy === 'convert' ? <LoaderCircle size={15} className="animate-spin" /> : <Receipt size={15} />}
             แปลงเป็น{vatRegistered ? 'ใบเสร็จ/ใบกำกับภาษี' : 'ใบเสร็จรับเงิน'}
@@ -351,7 +384,7 @@ export default function SalesActions({
 
         {convertedTo.length > 0 ? (
           <span className="text-sm text-[var(--color-ink-soft)]">
-            {SALES_ISSUE_VIA_POS && isQuotation ? 'เปิดบิลแล้ว:' : 'แปลงเป็น'}{' '}
+            {SALES_ISSUE_VIA_POS && viaPos ? 'ออกต่อเป็น' : 'แปลงเป็น'}{' '}
             {convertedTo.map((c) => (
               <Link key={c.id} href={`/sales/${c.id}`} className="text-[var(--color-brand)] ms-1">
                 {c.docNumber}
@@ -362,148 +395,127 @@ export default function SalesActions({
         ) : null}
       </div>
 
-      {/* ---- ลายเซ็นฝั่งบริษัท (ภายใน) ----
-           สองแบบใช้แทนกันได้ ไม่ใช่สองขั้นตอนที่ต้องทำต่อกัน — ใบทั่วไปติ๊กลายเซ็น
-           ดิจิทัลก็จบ ส่วนใบที่ต้องมีหลักฐานว่าใครอนุมัติ ให้ส่งลิงก์ไปเซ็นจริง
+      {/* ---- อนุมัติ (ใบเสนอราคา · ใบแจ้งหนี้) ----
+           ทุกใบต้องให้เจ้าของหรือผู้บริหารกดอนุมัติก่อนถึงมือลูกค้า ไม่จำกัดวงเงิน
+           อนุมัติแล้วระบบประทับลายเซ็นผู้มีอำนาจของบริษัทให้เอง (lib/sales-approval.js) */}
+      {approvalDoc && status !== 'cancelled' ? (
+        <div className="card">
+          <div className="card-body space-y-3">
+            <p className="text-sm font-semibold flex items-center gap-2">
+              <BadgeCheck size={15} /> การอนุมัติ
+            </p>
 
-           เปิดให้ทุกชนิดเอกสาร ไม่ใช่เฉพาะใบเสนอราคา — ใบแจ้งหนี้ ใบเสร็จ
-           ใบกำกับภาษี และใบลดหนี้ ล้วนมีช่อง "ผู้มีอำนาจลงนาม" อยู่ท้ายใบเหมือนกัน
-           และฝั่งที่วาดเอกสาร (DocumentView · หน้าพิมพ์ · ไฟล์ JPG) ก็รองรับอยู่แล้ว
-           ขาดแค่ปุ่มให้ติ๊ก คนออกใบจึงต้องปริ้นแล้วเซ็นมือทุกใบโดยไม่จำเป็น */}
-      {!finished ? (
+            {internalSignedAt ? (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="badge badge-ok">อนุมัติแล้ว</span>
+                <span>
+                  {internalSignerNote || internalSignerName} · {formatDateTimeTh(internalSignedAt)}
+                </span>
+                {canApprove && !finished ? (
+                  <button
+                    className="btn btn-ghost btn-sm text-[var(--color-danger)]"
+                    disabled={Boolean(busy)}
+                    onClick={async () => {
+                      if (!confirm('ยกเลิกการอนุมัติ? ลายเซ็นจะหายจากเอกสาร และต้องอนุมัติใหม่ก่อนส่งลูกค้า')) return;
+                      const data = await act('clearInternalSignature');
+                      if (data) {
+                        toast.success('ยกเลิกการอนุมัติแล้ว');
+                        router.refresh();
+                      }
+                    }}
+                  >
+                    ยกเลิกการอนุมัติ
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {needsExec ? (
+                  <p className="flex items-start gap-2 text-sm rounded-lg border border-[var(--color-warn)]/40 bg-[var(--color-warn-soft)] p-2.5 text-[var(--color-warn)]">
+                    <TriangleAlert size={15} className="shrink-0 mt-0.5" />
+                    <span>
+                      รออนุมัติ — ยังพิมพ์ บันทึก JPG ส่งอีเมล หรือแชร์ลิงก์ให้ลูกค้าไม่ได้
+                      <span className="block text-xs mt-0.5">
+                        {canApprove
+                          ? 'ตรวจรายการและราคาแล้วกด “อนุมัติ” ลายเซ็นผู้มีอำนาจของบริษัทจะขึ้นบนเอกสารทันที'
+                          : 'ให้เจ้าของหรือผู้บริหารเปิดใบนี้แล้วกด “อนุมัติ”'}
+                      </span>
+                    </span>
+                  </p>
+                ) : null}
+                {canApprove ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={approve}
+                      disabled={Boolean(busy) || !hasCompanySignature}
+                    >
+                      {busy === 'approve' ? <LoaderCircle size={15} className="animate-spin" /> : <BadgeCheck size={15} />}
+                      อนุมัติ
+                    </button>
+                    {!hasCompanySignature ? (
+                      <span className="text-xs text-[var(--color-danger)]">
+                        ยังไม่ได้อัปโหลดลายเซ็นผู้มีอำนาจ — ตั้งได้ที่หน้า “ข้อมูลบริษัท + VAT” แถบหัวเอกสาร
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            )}
+
+            {/* ลิงก์ให้ผู้บริหารเซ็นแบบเดิมที่ยังเปิดค้างอยู่ — ปิดได้ */}
+            {approvalEnabled && canApprove ? (
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={Boolean(busy)}
+                onClick={async () => {
+                  if (await act('revokeApprovalLink')) {
+                    toast.success('ปิดลิงก์แล้ว');
+                    router.refresh();
+                  }
+                }}
+              >
+                <Link2Off size={15} /> ปิดลิงก์ให้ผู้บริหารเซ็นที่ค้างอยู่
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* ---- ลายเซ็นดิจิทัล (ใบเสร็จ · ใบกำกับภาษี · ใบลดหนี้ · บิลขายเชื่อจาก POS) ----
+           ใบพวกนี้ออกตามสิ่งที่เกิดขึ้นแล้ว ไม่มีขั้นอนุมัติ — ติ๊กให้ลายเซ็นของบริษัทขึ้นบนใบได้เลย */}
+      {!approvalDoc && !finished ? (
         <div className="card">
           <div className="card-body space-y-3">
             <p className="text-sm font-semibold flex items-center gap-2">
               <PenLine size={15} /> ลายเซ็นผู้มีอำนาจลงนาม
             </p>
-
             {internalSignedAt ? (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="badge badge-ok">เซ็นแล้ว</span>
                 <span>
                   {internalSignerName} · {formatDateTimeTh(internalSignedAt)}
                 </span>
-                {canIssue ? (
-                  <button
-                    className="btn btn-ghost btn-sm text-[var(--color-danger)]"
-                    disabled={Boolean(busy)}
-                    onClick={async () => {
-                      if (!confirm('ลบลายเซ็นผู้บริหารออกจากเอกสารนี้?')) return;
-                      const data = await act('clearInternalSignature');
-                      if (data) {
-                        toast.success(data.message ?? 'ลบลายเซ็นแล้ว');
-                        router.refresh();
-                      }
-                    }}
-                  >
-                    ลบลายเซ็น
-                  </button>
-                ) : null}
               </div>
             ) : (
-              <>
-                {/* ใบใหญ่ — บอกให้ชัดตั้งแต่ต้นว่าทำไมติ๊กไม่ได้ และติดอะไรอยู่บ้าง */}
-                {needsExec ? (
-                  <p className="flex items-start gap-2 text-sm rounded-lg border border-[var(--color-warn)]/40 bg-[var(--color-warn-soft)] p-2.5 text-[var(--color-warn)]">
-                    <TriangleAlert size={15} className="shrink-0 mt-0.5" />
-                    <span>
-                      ใบนี้ยอดเกิน {EXEC_SIGNATURE_THRESHOLD.toLocaleString('th-TH')} บาท —
-                      ใช้ลายเซ็นดิจิทัลไม่ได้ ต้องให้ผู้บริหารเซ็นจริงเท่านั้น
-                      <span className="block text-xs mt-0.5">
-                        ระหว่างที่ยังไม่เซ็น จะบันทึกไฟล์ JPG และพิมพ์ไม่ได้
-                        {isQuotation ? ' รวมถึงแชร์ลิงก์ให้ลูกค้าและกดยืนยันใบเสนอราคา' : ''}
-                      </span>
-                    </span>
-                  </p>
-                ) : null}
-
-                {/* แบบที่ 1 — ลายเซ็นดิจิทัล (ใบใหญ่ใช้ไม่ได้) */}
-                <label className={`flex items-start gap-2 text-sm ${needsExec ? 'opacity-50' : ''}`}>
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={digitalSign && !needsExec}
-                    disabled={needsExec || !canEdit || !hasCompanySignature || busy === 'digitalSignature'}
-                    onChange={(e) => toggleDigitalSignature(e.target.checked)}
-                  />
-                  <span>
-                    ใช้ลายเซ็นดิจิทัลของบริษัท
-                    <span className="block text-xs text-[var(--color-ink-muted)]">
-                      {needsExec
-                        ? `ใช้ได้กับใบที่ยอดไม่เกิน ${EXEC_SIGNATURE_THRESHOLD.toLocaleString('th-TH')} บาท`
-                        : hasCompanySignature
-                          ? 'ติ๊กแล้วไฟล์ลายเซ็นที่ตั้งไว้จะขึ้นบนเอกสารใบนี้ทันที ทั้งบนหน้าจอ หน้าพิมพ์ และไฟล์ JPG'
-                          : 'บริษัทนี้ยังไม่ได้อัปโหลดไฟล์ลายเซ็น — ตั้งได้ที่หน้า “ข้อมูลบริษัท + VAT” แถบหัวเอกสาร'}
-                    </span>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={digitalSign}
+                  disabled={!canEdit || !hasCompanySignature || busy === 'digitalSignature'}
+                  onChange={(e) => toggleDigitalSignature(e.target.checked)}
+                />
+                <span>
+                  ใช้ลายเซ็นดิจิทัลของบริษัท
+                  <span className="block text-xs text-[var(--color-ink-muted)]">
+                    {hasCompanySignature
+                      ? 'ติ๊กแล้วไฟล์ลายเซ็นที่ตั้งไว้จะขึ้นบนเอกสารใบนี้ทันที ทั้งบนหน้าจอ หน้าพิมพ์ และไฟล์ JPG'
+                      : 'บริษัทนี้ยังไม่ได้อัปโหลดไฟล์ลายเซ็น — ตั้งได้ที่หน้า “ข้อมูลบริษัท + VAT” แถบหัวเอกสาร'}
                   </span>
-                </label>
-
-                {/* แบบที่ 2 — ส่งลิงก์ให้เซ็นจริง
-                    ใช้ได้กับใบเสนอราคาและใบแจ้งหนี้ ซึ่งเป็นสองใบที่ผูกพันเป็นเงินก้อน
-                    ส่วนใบเสร็จ–ใบกำกับภาษี–ใบลดหนี้ ออกตามสิ่งที่เกิดขึ้นแล้ว
-                    ไม่มีอะไรให้ผู้บริหารอนุมัติอีก (ฝั่ง API ก็ปฏิเสธไว้เหมือนกัน) */}
-                {canShare && EXEC_SIGNATURE_DOC_TYPES.includes(docType) ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button className="btn btn-secondary btn-sm" onClick={requestApproval} disabled={Boolean(busy)}>
-                      {busy === 'approvalLink' ? (
-                        <LoaderCircle size={15} className="animate-spin" />
-                      ) : (
-                        <Link2 size={15} />
-                      )}
-                      {approvalEnabled ? 'สร้างลิงก์ให้ผู้บริหารเซ็นใหม่' : 'ส่งลิงก์ให้ผู้บริหารเซ็น'}
-                    </button>
-                    {approvalEnabled ? (
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        disabled={Boolean(busy)}
-                        onClick={async () => {
-                          if (await act('revokeApprovalLink')) {
-                            toast.success('ปิดลิงก์แล้ว');
-                            setApprovalUrl(null);
-                            router.refresh();
-                          }
-                        }}
-                      >
-                        <Link2Off size={15} /> ปิดลิงก์
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
+                </span>
+              </label>
             )}
-          </div>
-        </div>
-      ) : null}
-
-      {/* ---- ลิงก์ให้ผู้บริหารเซ็นที่เพิ่งสร้าง ---- */}
-      {approvalUrl ? (
-        <div className="card border-[var(--color-brand)]/30">
-          <div className="card-body space-y-2">
-            <p className="text-sm font-medium">ลิงก์สำหรับส่งให้ผู้บริหารเซ็น</p>
-            <div className="flex gap-2">
-              <input
-                className="input font-mono text-xs"
-                readOnly
-                value={approvalUrl}
-                onFocus={(e) => e.target.select()}
-              />
-              <button
-                className="btn btn-secondary btn-sm shrink-0"
-                onClick={() => {
-                  navigator.clipboard.writeText(approvalUrl);
-                  toast.success('คัดลอกแล้ว');
-                }}
-              >
-                <Copy size={14} /> คัดลอก
-              </button>
-            </div>
-            <p className="text-xs text-[var(--color-ink-muted)] leading-relaxed">
-              ผู้บริหารเปิดลิงก์นี้ได้โดยไม่ต้องล็อกอิน อ่านเอกสารทั้งใบแล้วเซ็นด้วยนิ้วบนมือถือได้เลย
-              — ลายเซ็นจะไปอยู่ในช่อง &ldquo;ผู้มีอำนาจลงนาม&rdquo; พร้อมชื่อและวันที่
-              <br />
-              <strong>คนละลิงก์กับที่ส่งให้ลูกค้า</strong> · เซ็นได้ครั้งเดียว ·{' '}
-              <strong>คัดลอกเก็บไว้ตอนนี้</strong> ระบบแสดงซ้ำไม่ได้เพราะเก็บเฉพาะค่าที่เข้ารหัสไว้
-            </p>
           </div>
         </div>
       ) : null}

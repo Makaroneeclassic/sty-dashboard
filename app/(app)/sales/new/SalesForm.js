@@ -317,6 +317,7 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                 </select>
                 {SALES_FORM_DOC_TYPES && !editing ? (
                   <p className="hint">
+                    {docType === 'invoice' ? 'ใบแจ้งหนี้ไม่ตัดสต็อก — รับเงินแล้วเปิดบิลใบเสร็จที่ POS · ' : ''}
                     {POS_ONLY_MESSAGE} ·{' '}
                     <Link href="/pos" className="text-[var(--color-brand)] underline">ไปหน้าขายหน้าร้าน</Link>
                   </p>
@@ -510,6 +511,7 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                   <LookupInput
                     id={`m-name-${index}`}
                     endpoint="/api/lookup/products"
+                    scan
                     renderItem={ProductOption}
                     placeholder="พิมพ์ชื่อ รหัส หรือยิงบาร์โค้ด — หรือพิมพ์รายการบริการเอง"
                     value={item.name}
@@ -521,12 +523,11 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
 
                 <div className="field mb-0">
                   <label className="label" htmlFor={`m-desc-${index}`}>คำอธิบายเพิ่มเติม</label>
-                  <input
+                  <DescriptionBox
                     id={`m-desc-${index}`}
-                    className="input"
-                    placeholder="ถ้ามี"
+                    placeholder="สเปก รุ่น ขอบเขตงาน เงื่อนไข — กด Enter ขึ้นบรรทัดใหม่ได้"
                     value={item.description}
-                    onChange={(e) => updateItem(index, 'description', e.target.value)}
+                    onChange={(text) => updateItem(index, 'description', text)}
                   />
                 </div>
 
@@ -608,6 +609,7 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                       <div className="mb-1">
                         <LookupInput
                           endpoint="/api/lookup/products"
+                    scan
                           renderItem={ProductOption}
                           placeholder="พิมพ์ชื่อ รหัส หรือยิงบาร์โค้ด"
                           value={item.name}
@@ -616,11 +618,10 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                         />
                       </div>
                       <ProductLink item={item} onPick={(patch) => linkItem(index, patch)} />
-                      <input
-                        className="input"
-                        placeholder="คำอธิบายเพิ่มเติม (ถ้ามี)"
+                      <DescriptionBox
+                        placeholder="คำอธิบายเพิ่มเติม (ถ้ามี) — สเปก รุ่น ขอบเขตงาน · Enter ขึ้นบรรทัดใหม่"
                         value={item.description}
-                        onChange={(e) => updateItem(index, 'description', e.target.value)}
+                        onChange={(text) => updateItem(index, 'description', text)}
                       />
                     </td>
                     <td>
@@ -864,5 +865,32 @@ function ProductLink({ item, onPick }) {
         <X size={12} />
       </button>
     </div>
+  );
+}
+
+/**
+ * ช่องคำอธิบายของรายการ — หลายบรรทัด ขยายตามข้อความเอง
+ *
+ * รายละเอียดสินค้า/งานมักยาวหลายบรรทัด (สเปก รุ่น ขอบเขตงาน) ช่องบรรทัดเดียวพิมพ์แล้ว
+ * มองไม่เห็นทั้งหมด · บรรทัดที่พิมพ์ไว้แสดงบนเอกสารตามนั้น (white-space: pre-line)
+ */
+function DescriptionBox({ id, value, onChange, placeholder }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight + 2, 320)}px`;
+  }, [value]);
+  return (
+    <textarea
+      id={id}
+      ref={ref}
+      rows={2}
+      className="textarea min-h-[3.75rem] text-sm leading-relaxed resize-y"
+      placeholder={placeholder}
+      value={value ?? ''}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }

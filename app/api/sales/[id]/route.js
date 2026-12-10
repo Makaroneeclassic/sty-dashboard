@@ -6,6 +6,8 @@
  *   share     เปิดลิงก์แชร์ให้ลูกค้าเซ็นรับ — คืน URL เต็มกลับมา **ครั้งเดียว**
  *   unshare   ปิดลิงก์
  *   confirm   ยืนยันใบเสนอราคาแทนลูกค้า (ตกลงกันทางโทรศัพท์/แชท)
+ *   approve   เจ้าของ/ผู้บริหารอนุมัติ — ประทับลายเซ็นผู้มีอำนาจ (lib/sales-approval.js)
+ *   toInvoice ออกใบแจ้งหนี้จากใบเสนอราคาที่ลูกค้ายืนยันแล้ว
  *   convert   แปลงใบเสนอราคาที่ลูกค้ายืนยันแล้ว เป็นใบเสร็จ/ใบกำกับภาษี
  *   markPaid  บันทึกการชำระเงินแบบครั้งเดียวจบ (การรับเป็นงวดอยู่ที่ /payments)
  *   cancel    ยกเลิกเอกสาร
@@ -16,7 +18,7 @@
 
 import { prisma } from '@/lib/db';
 import { reverseStock } from '@/lib/stock-ledger';
-import { SALES_ISSUE_VIA_POS, POS_ONLY_MESSAGE, posFromQuotation } from '@/lib/pos';
+import { SALES_ISSUE_VIA_POS, POS_ONLY_MESSAGE, posFromQuotation, posBillable } from '@/lib/pos';
 import { authorize, can, crossCompany } from '@/lib/session';
 import { generateOpaqueToken, sha256 } from '@/lib/auth';
 import { SALES_DOC_TYPES, CUSTOMER_SIGN_TYPES, summariseDocument } from '@/lib/tax';
@@ -25,13 +27,7 @@ import { agentRate } from '@/lib/commission';
 import { normaliseMode } from '@/lib/commission-tiers';
 import { editability, snapshotDocument } from '@/lib/sales-edit';
 import { convertQuotation } from '@/lib/sales-convert';
-import {
-  EXEC_SIGNATURE_DOC_TYPES,
-  EXEC_SIGNATURE_THRESHOLD,
-  documentAmount,
-  executiveSignatureGate,
-  requiresExecutiveSignature,
-} from '@/lib/sales-approval';
+import { EXEC_SIGNATURE_DOC_TYPES, executiveSignatureGate, requiresExecutiveSignature } from '@/lib/sales-approval';
 import { notify } from '@/lib/notify';
 import { quotationAcceptedFlex } from '@/lib/flex';
 import { writeAudit } from '@/lib/audit';
@@ -46,9 +42,10 @@ async function load(id) {
     include: {
       items: { orderBy: { sortOrder: 'asc' } },
       company: true,
+      partner: { select: { creditDays: true } },
       createdBy: { select: { fullName: true } },
       approvedBy: { select: { fullName: true } },
-      convertedTo: { select: { id: true, docNumber: true, docType: true } },
+      convertedTo: { select: { id: true, docNumber: true, docType: true, status: true } },
     },
   });
 }
@@ -176,6 +173,19 @@ export async function PATCH(request, { params }) {
               notes: body.notes?.trim() || null,
               internalNotes: body.internalNotes?.trim() || null,
               terms: body.terms?.trim() || null,
+
+              // แก้ใบที่อนุมัติแล้วแต่ยังไม่ถึงลูกค้า = ตัวเลขที่อนุมัติไม่ใช่ชุดนี้แล้ว ต้องอนุมัติใหม่
+              ...(requiresExecutiveSignature(doc) && doc.internalSignedAt
+                ? {
+                    internalSignedAt: null,
+                    internalSignerName: null,
+                    internalSignerPosition: null,
+                    internalSignature: null,
+                    internalSignerNote: null,
+                    internalSignerIp: null,
+                    useDigitalSignature: false,
+                  }
+                : {}),
 
               items: {
                 create: totals.lines.map((i, index) => ({
@@ -344,6 +354,8 @@ export async function PATCH(request, { params }) {
       // ---------------------------------------------------------------------
       case 'send': {
         if (!can(session, 'sales.issue')) return forbidden();
+        const sendGate = executiveSignatureGate(doc, 'ส่งให้ลูกค้า');
+        if (!sendGate.ok) return badRequest(sendGate.reason);
         const updated = await prisma.salesDocument.update({
           where: { id },
           // sentAt บันทึกครั้งแรกครั้งเดียว — กดซ้ำไม่ควรทำให้ไทม์ไลน์เลื่อนวัน
@@ -480,22 +492,16 @@ export async function PATCH(request, { params }) {
       case 'digitalSignature': {
         if (!can(session, 'sales.edit')) return forbidden();
 
+        /**
+         * ใบเสนอราคา/ใบแจ้งหนี้ที่ยังรออนุมัติ ติ๊กลายเซ็นเองไม่ได้ — ลายเซ็นบนใบพวกนี้
+         * หมายถึง "ผู้บริหารอนุมัติแล้ว" ต้องมาจากปุ่มอนุมัติเท่านั้น
+         */
+        if (requiresExecutiveSignature(doc)) {
+          return badRequest('ใบนี้ใช้ปุ่ม "อนุมัติ" แทน — ลายเซ็นผู้มีอำนาจจะขึ้นเมื่อเจ้าของหรือผู้บริหารอนุมัติ');
+        }
+
         const use = body?.use === true;
         if (use) {
-          /**
-           * ใบใหญ่ห้ามใช้ลายเซ็นดิจิทัล — ต้องให้ผู้บริหารเซ็นจริงเท่านั้น
-           *
-           * ลายเซ็นดิจิทัลคือไฟล์ที่ใครมีสิทธิ์ออกเอกสารก็แปะได้ ไม่ได้พิสูจน์ว่ามีใคร
-           * อนุมัติราคานั้นจริง ซึ่งพอสำหรับใบเล็กที่เป็นงานประจำวัน แต่ไม่พอสำหรับ
-           * ดีลที่ผูกพันเป็นเงินก้อน
-           */
-          if (requiresExecutiveSignature(doc)) {
-            return badRequest(
-              `ใบนี้ยอด ${documentAmount(doc).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ` +
-                `เกิน ${EXEC_SIGNATURE_THRESHOLD.toLocaleString('th-TH')} บาท ` +
-                'ใช้ลายเซ็นดิจิทัลไม่ได้ — ต้องส่งลิงก์ให้ผู้บริหารเซ็นเท่านั้น'
-            );
-          }
 
           const company = await prisma.company.findUnique({
             where: { id: doc.companyId },
@@ -536,13 +542,107 @@ export async function PATCH(request, { params }) {
 
       // ---------------------------------------------------------------------
       /**
+       * อนุมัติใบเสนอราคา / ใบแจ้งหนี้ — ทุกใบ ไม่จำกัดวงเงิน
+       *
+       * ประทับลายเซ็นผู้มีอำนาจของบริษัท (ไฟล์ที่อัปโหลดไว้ในหน้าข้อมูลบริษัท) ชื่อใต้
+       * ลายเซ็นเป็นผู้มีอำนาจลงนามของบริษัท เพราะลายเซ็นเป็นของคนนั้น — ส่วนคนที่กด
+       * อนุมัติจริงบันทึกไว้ใน internalSignerNote และ audit log
+       */
+      case 'approve': {
+        if (!can(session, 'sales.approve')) return forbidden('อนุมัติได้เฉพาะเจ้าของและผู้บริหาร');
+        if (!EXEC_SIGNATURE_DOC_TYPES.includes(doc.docType)) {
+          return badRequest('อนุมัติได้เฉพาะใบเสนอราคาและใบแจ้งหนี้');
+        }
+        if (doc.status === 'cancelled') return badRequest('เอกสารนี้ถูกยกเลิกแล้ว');
+        if (doc.internalSignedAt) return badRequest('ใบนี้อนุมัติไปแล้ว');
+        if (!doc.company.signatureKey) {
+          return badRequest(
+            'บริษัทนี้ยังไม่ได้อัปโหลดลายเซ็นผู้มีอำนาจ — ตั้งได้ที่หน้า "ข้อมูลบริษัท + VAT" แถบหัวเอกสาร แล้วกลับมากดอนุมัติอีกครั้ง'
+          );
+        }
+
+        const approver = await prisma.user.findUnique({ where: { id: session.sub }, select: { fullName: true } });
+        const now = new Date();
+        const updated = await prisma.salesDocument.update({
+          where: { id },
+          data: {
+            internalSignedAt: now,
+            internalSignerName: doc.company.authorizedSigner || null,
+            internalSignerPosition: doc.company.signerPosition || null,
+            internalSignature: null,
+            internalSignerIp: null,
+            internalSignerNote: `อนุมัติในระบบโดย ${approver?.fullName ?? 'ผู้บริหาร'}`,
+            useDigitalSignature: true,
+            // ใบที่ snapshot หัวบริษัทไว้ก่อนอัปโหลดลายเซ็น ต้องเติมไฟล์ลายเซ็นเข้าไป ไม่งั้นอนุมัติแล้วช่องเซ็นว่าง
+            issuerSnapshot: { ...(doc.issuerSnapshot ?? {}), signatureKey: doc.company.signatureKey },
+            // อนุมัติในระบบแล้ว ลิงก์ให้ไปเซ็นที่ค้างอยู่ไม่ต้องใช้อีก
+            approvalEnabled: false,
+            approvalTokenHash: null,
+            approvalExpiresAt: null,
+          },
+        });
+
+        await writeAudit({
+          session,
+          action: 'sales.approve',
+          entityType: 'sales_document',
+          entityId: id,
+          after: { docNumber: doc.docNumber, grandTotal: Number(doc.grandTotal ?? 0) },
+          companyId: doc.companyId,
+          request,
+        });
+        return ok({ document: updated, message: `อนุมัติ ${doc.docNumber} แล้ว` });
+      }
+
+      // ---------------------------------------------------------------------
+      /**
+       * ออกใบแจ้งหนี้จากใบเสนอราคา — ใบเสนอราคา → ใบแจ้งหนี้ → ใบเสร็จ (ที่ POS)
+       *
+       * ใบแจ้งหนี้แค่เรียกเก็บเงิน ไม่ตัดสต็อก — สต็อกตัดตอนเปิดบิลใบเสร็จที่ POS
+       * รายการจึงต้องผูกสินค้าตามมาด้วย (itemId) ไม่งั้นโหลดเข้า POS ไม่ได้
+       *
+       * ราคาเดียวกับใบเสนอราคาที่อนุมัติแล้ว → ใบแจ้งหนี้ได้การอนุมัติตามมาด้วย
+       * ไม่ต้องให้ผู้บริหารกดซ้ำกับตัวเลขชุดเดิม
+       */
+      case 'toInvoice': {
+        if (!can(session, 'sales.issue')) return forbidden();
+        if (doc.docType !== 'quotation') return badRequest('ออกใบแจ้งหนี้ได้จากใบเสนอราคาเท่านั้น');
+        if (doc.status === 'cancelled') return badRequest('เอกสารนี้ถูกยกเลิกแล้ว');
+        if (!doc.acceptedAt) return badRequest('ใบเสนอราคาต้องได้รับการยืนยันจากลูกค้าก่อน ถึงจะออกใบแจ้งหนี้ได้');
+        if (doc.convertedTo.some((c) => c.status !== 'cancelled')) {
+          return badRequest('ใบเสนอราคานี้ออกใบแจ้งหนี้หรือเปิดบิลไปแล้ว');
+        }
+
+        const invoice = await prisma.$transaction((tx) =>
+          convertQuotation(tx, doc, {
+            targetType: 'invoice',
+            userId: session.sub,
+            paidAmount: Number(doc.paidAmount ?? 0),
+          })
+        );
+
+        await writeAudit({
+          session,
+          action: 'sales.toInvoice',
+          entityType: 'sales_document',
+          entityId: invoice.id,
+          after: { from: doc.docNumber, to: invoice.docNumber },
+          companyId: doc.companyId,
+          request,
+        });
+        return ok({ document: invoice });
+      }
+
+      // ---------------------------------------------------------------------
+      /**
        * สร้างลิงก์ให้ผู้บริหารเซ็น — คนละ token กับลิงก์ของลูกค้า
        *
        * แยกกันเพื่อให้ปิดฝั่งใดฝั่งหนึ่งได้อิสระ และเพื่อไม่ให้ลูกค้าที่ได้ลิงก์ของตัวเอง
        * ไปกดเซ็นในช่อง "ผู้มีอำนาจลงนาม" ของบริษัทได้
        */
       case 'approvalLink': {
-        if (!can(session, 'sales.share')) return forbidden();
+        // ลิงก์นี้เซ็นแทนการอนุมัติ — สร้างได้เฉพาะคนที่อนุมัติเองได้ ไม่งั้นพนักงานสร้างแล้วเซ็นเองได้
+        if (!can(session, 'sales.approve')) return forbidden('อนุมัติได้เฉพาะเจ้าของและผู้บริหาร');
         /**
          * เปิดให้ใบแจ้งหนี้ด้วย ไม่ใช่แค่ใบเสนอราคา
          *
@@ -592,10 +692,12 @@ export async function PATCH(request, { params }) {
       // ---------------------------------------------------------------------
       /** ลบลายเซ็นผู้บริหารที่เซ็นไปแล้ว — เซ็นผิดใบหรือเซ็นผิดคน ต้องแก้ได้ */
       case 'clearInternalSignature': {
-        if (!can(session, 'sales.issue')) return forbidden();
+        if (!can(session, 'sales.approve')) return forbidden('ยกเลิกการอนุมัติได้เฉพาะเจ้าของและผู้บริหาร');
         await prisma.salesDocument.update({
           where: { id },
           data: {
+            // ใบที่ต้องอนุมัติ: ลายเซ็นมากับการอนุมัติ ยกเลิกแล้วต้องหายไปด้วย
+            ...(EXEC_SIGNATURE_DOC_TYPES.includes(doc.docType) ? { useDigitalSignature: false } : {}),
             internalSignedAt: null,
             internalSignerName: null,
             internalSignerPosition: null,
@@ -643,8 +745,9 @@ export async function PATCH(request, { params }) {
           return badRequest('แปลงได้เฉพาะใบเสนอราคาและใบแจ้งหนี้');
         }
         // ใบเสนอราคาต้องเปิดบิลที่ POS เพื่อตัดสต็อก — แปลงตรงนี้ได้ใบเสร็จที่ไม่ตัดสต็อก
-        if (SALES_ISSUE_VIA_POS && doc.docType === 'quotation') {
-          return badRequest(`${POS_ONLY_MESSAGE} — กด "เปิดบิลใน POS" ที่ใบเสนอราคานี้`, { redirect: posFromQuotation(doc.id) });
+        // ใบแจ้งหนี้ที่ยังไม่ตัดสต็อก (ออกจากใบเสนอราคา/ฟอร์ม) ก็เหมือนกัน — ใบเสร็จต้องออกที่ POS
+        if (posBillable(doc)) {
+          return badRequest(`${POS_ONLY_MESSAGE} — กด "เปิดบิลใน POS" ที่เอกสารนี้`, { redirect: posFromQuotation(doc.id) });
         }
         if (doc.convertedTo.length > 0) {
           return badRequest(

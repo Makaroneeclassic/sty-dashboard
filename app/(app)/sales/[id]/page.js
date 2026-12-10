@@ -141,7 +141,8 @@ export default async function SalesDetailPage({ params }) {
   const meta = SALES_DOC_TYPES[doc.docType];
   // ใบใหญ่ที่ผู้บริหารยังไม่เซ็น — กติกาเดียวกับที่ปุ่มยืนยันและปุ่มแชร์ลิงก์ใช้
   const jpgGate = executiveSignatureGate(doc, 'บันทึกไฟล์ JPG');
-  const backHref = doc.docType === 'quotation' ? '/sales/quotations' : '/sales/invoices';
+  const backHref =
+    doc.docType === 'quotation' ? '/sales/quotations' : doc.docType === 'invoice' ? '/sales/billing' : '/sales/invoices';
 
   // กติกาเดียวกับที่ API ใช้ ปุ่มจึงไม่มีทางโผล่บนใบที่แก้ไม่ได้
   const editGate = editability(doc, {
@@ -245,6 +246,9 @@ export default async function SalesDetailPage({ params }) {
           approvalEnabled={doc.approvalEnabled}
           internalSignedAt={doc.internalSignedAt ? doc.internalSignedAt.toISOString() : null}
           internalSignerName={doc.internalSignerName}
+          internalSignerNote={doc.internalSignerNote}
+          stockPosted={Boolean(doc.stockPosted)}
+          canApprove={can(session, 'sales.approve')}
           convertedTo={serialise(doc.convertedTo)}
           businessLine={doc.businessLine}
           // ใบเสนอราคาที่จะเปิดบิลต่อใน POS — นับรายการที่ยังไม่ได้ผูกสินค้า (จะไม่ถูกโหลดเข้า POS)

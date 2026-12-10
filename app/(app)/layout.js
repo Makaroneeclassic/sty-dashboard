@@ -7,6 +7,7 @@ import { photoUrl } from '@/lib/photos';
 import { currentCompanyView } from '@/lib/company-filter';
 import { serialise } from '@/lib/json';
 import { prisma } from '@/lib/db';
+import { AWAITING_APPROVAL_WHERE } from '@/lib/sales-approval';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +43,29 @@ export default async function AppLayout({ children }) {
     }
   } catch {
     // ตารางยังไม่ถูกสร้าง หรืออ่านไม่ได้ — ตัวเลขบนเมนูไม่คุ้มกับการทำให้ทุกหน้าเปิดไม่ได้
+  }
+
+  /**
+   * ตัวเลขบนเมนู "ใบเสนอราคา" / "ใบแจ้งหนี้" = ใบที่รออนุมัติ — เห็นเฉพาะคนที่อนุมัติได้
+   * ทุกใบต้องผ่านเจ้าของ/ผู้บริหารก่อนส่งลูกค้า ถ้าไม่มีตัวเลขนี้ ใบจะค้างโดยไม่มีใครรู้
+   */
+  try {
+    if (can(session, 'sales.approve')) {
+      const allCompanies = scopeOf(session, 'sales.approve') === 'all';
+      const rows = await prisma.salesDocument.groupBy({
+        by: ['docType'],
+        where: { ...AWAITING_APPROVAL_WHERE, deletedAt: null, ...(allCompanies ? {} : { companyId: session.companyId }) },
+        _count: { _all: true },
+      });
+      const byType = Object.fromEntries(rows.map((r) => [r.docType, r._count._all]));
+      const hrefCount = { '/sales/quotations': byType.quotation ?? 0, '/sales/billing': byType.invoice ?? 0 };
+      sections = sections.map((sec) => ({
+        ...sec,
+        items: sec.items.map((it) => (hrefCount[it.href] > 0 ? { ...it, badge: hrefCount[it.href] } : it)),
+      }));
+    }
+  } catch {
+    // ตัวเลขบนเมนูไม่คุ้มกับการทำให้ทุกหน้าเปิดไม่ได้
   }
 
   // The bell counts what this user can actually act on: approvers see their

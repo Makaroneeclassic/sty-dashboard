@@ -66,7 +66,7 @@ export default async function NewSalesDocPage({ searchParams }) {
   return (
     <div className="max-w-6xl">
       <PageHeader
-        title={SALES_FORM_DOC_TYPES ? 'สร้างใบเสนอราคา' : 'สร้างเอกสารขาย'}
+        title={SALES_FORM_DOC_TYPES ? (askedType === 'invoice' ? 'สร้างใบแจ้งหนี้' : 'สร้างใบเสนอราคา') : 'สร้างเอกสารขาย'}
         description="เลือกบริษัทที่ออกเอกสาร ระบบจะเติมหัวบริษัท เลขผู้เสียภาษี ที่อยู่ เงื่อนไข และการตั้งค่า VAT ให้อัตโนมัติ"
       />
       <SalesForm

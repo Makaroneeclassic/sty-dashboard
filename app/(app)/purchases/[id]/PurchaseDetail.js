@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { ArrowLeft, LoaderCircle, Trash2 } from 'lucide-react';
 import { apiJson } from '@/components/ShopKit';
 import { PURCHASE_STATUS, PURCHASE_PAY_METHODS, PURCHASE_PAY_LABELS } from '@/lib/goods-receipt';
+import PurchaseBillFiles from '@/components/PurchaseBillFiles';
 
 const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const d = (v) => (v ? new Date(v).toLocaleDateString('th-TH', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -154,6 +155,8 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
           <Row label="ยอดตามบิล" value={money(doc.grandTotal)} bold />
         </div>
       </div>
+
+      <PurchaseBillFiles documentId={doc.id} />
 
       <div className="card">
         <div className="card-header"><h3 className="card-title">การจ่ายเงิน</h3></div>

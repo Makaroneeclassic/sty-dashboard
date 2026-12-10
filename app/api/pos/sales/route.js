@@ -107,14 +107,20 @@ export async function POST(request) {
     if (body?.quotationId) {
       quotation = isUuid(body.quotationId)
         ? await prisma.salesDocument.findFirst({
-            where: { id: body.quotationId, companyId, docType: 'quotation', deletedAt: null },
+            // ใบแจ้งหนี้ที่ยังไม่ตัดสต็อกเปิดบิลได้เหมือนใบเสนอราคา (ใบเสนอราคา → ใบแจ้งหนี้ → ใบเสร็จ)
+            where: { id: body.quotationId, companyId, deletedAt: null, OR: [{ docType: 'quotation' }, { docType: 'invoice', stockPosted: false }] },
             include: { convertedTo: { where: { status: { not: 'cancelled' } }, select: { docNumber: true } } },
           })
         : null;
-      if (!quotation) return badRequest('ไม่พบใบเสนอราคาที่อ้างถึง');
-      if (quotation.status === 'cancelled') return badRequest(`ใบเสนอราคา ${quotation.docNumber} ถูกยกเลิกแล้ว`);
+      if (!quotation) return badRequest('ไม่พบใบเสนอราคา/ใบแจ้งหนี้ที่อ้างถึง');
+      const kind = quotation.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา';
+      if (quotation.status === 'cancelled') return badRequest(`${kind} ${quotation.docNumber} ถูกยกเลิกแล้ว`);
       if (quotation.convertedTo.length) {
-        return badRequest(`ใบเสนอราคา ${quotation.docNumber} เปิดบิลไปแล้ว (${quotation.convertedTo[0].docNumber})`);
+        return badRequest(`${kind} ${quotation.docNumber} เปิดบิลไปแล้ว (${quotation.convertedTo[0].docNumber})`);
+      }
+      // ลูกค้ามาจ่ายตามใบแจ้งหนี้ — ต้องออกใบเสร็จ ขายเชื่อซ้ำจะได้ลูกหนี้สองใบต่องานเดียว
+      if (quotation.docType === 'invoice' && bill.credit) {
+        return badRequest('เปิดบิลจากใบแจ้งหนี้ต้องเป็นใบเสร็จ (เงินสด/โอน) — ใบแจ้งหนี้คือการขายเชื่ออยู่แล้ว');
       }
     }
     if (bill.credit && !partner) return badRequest('ขายเชื่อต้องเลือกลูกค้าก่อน');
@@ -209,7 +215,7 @@ export async function POST(request) {
           paymentRef: String(body?.payment?.reference ?? '').trim().slice(0, 120) || null,
           paidAt: bill.credit ? null : now,
           notes: company.paymentNote ?? null,
-          internalNotes: [note, quotation && deposit > 0 ? `หักมัดจำ ${deposit.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ที่รับไว้ในใบเสนอราคา ${quotation.docNumber}` : null].filter(Boolean).join('\n') || null,
+          internalNotes: [note, quotation && deposit > 0 ? `หักมัดจำ ${deposit.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ที่รับไว้ใน${quotation.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'} ${quotation.docNumber}` : null].filter(Boolean).join('\n') || null,
           convertedFromId: quotation?.id ?? null,
           businessLine: POS_BUSINESS_LINE,
           stockPosted: true,
@@ -241,9 +247,10 @@ export async function POST(request) {
 
       // ปิดใบเสนอราคา — อ่านซ้ำในทรานแซกชันกันสองเครื่องเปิดบิลจากใบเดียวกันพร้อมกัน
       if (quotation) {
+        // ใบแจ้งหนี้ที่รับเงินครบไว้ก่อนแล้วคงสถานะ "ชำระครบ" (รายงานนับจากสถานะนี้ ดู lib/sales-convert.js)
         const closed = await tx.salesDocument.updateMany({
           where: { id: quotation.id, status: { notIn: ['cancelled', 'converted'] } },
-          data: { status: 'converted' },
+          data: { status: quotation.docType === 'invoice' && quotation.status === 'paid' ? 'paid' : 'converted' },
         });
         const already = await tx.salesDocument.count({
           where: { convertedFromId: quotation.id, status: { not: 'cancelled' }, id: { not: saved.id } },

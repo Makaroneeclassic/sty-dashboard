@@ -12,6 +12,10 @@ import DeleteRecordButton from '@/components/DeleteRecordButton';
 import { canDeleteRecords } from '@/lib/record-delete';
 import AiQuotationButton from './AiQuotationButton';
 import { SALES_ISSUE_VIA_POS, POS_ONLY_MESSAGE } from '@/lib/pos';
+import { AWAITING_APPROVAL_WHERE, awaitingApproval } from '@/lib/sales-approval';
+
+/** แท็บพิเศษที่ไม่ใช่สถานะ — ใบที่รอเจ้าของ/ผู้บริหารอนุมัติ */
+export const AWAITING_APPROVAL_TAB = 'awaiting_approval';
 
 /** แถวต่อหน้า — แบ่งหน้าฝั่งเซิร์ฟเวอร์ ไม่ดึงทั้งหมดมาตัดบนจอ */
 const PER_PAGE = 25;
@@ -36,7 +40,9 @@ export default async function SalesList({ session, group, title, description, ta
   const typeFilter =
     group === 'quotation'
       ? { docType: 'quotation' }
-      : { docType: { in: ['invoice', 'receipt', 'tax_invoice', 'receipt_tax_invoice', 'credit_note'] } };
+      : group === 'invoice'
+        ? { docType: 'invoice' }
+        : { docType: { in: ['invoice', 'receipt', 'tax_invoice', 'receipt_tax_invoice', 'credit_note'] } };
 
   /**
    * ขอบเขตบริษัทเคารพตัวเลือกบนแถบบนสุด
@@ -61,7 +67,12 @@ export default async function SalesList({ session, group, title, description, ta
    * นับแยกด้วย count ไม่ใช่เอาจาก groupBy ข้างล่าง เพราะเลขหน้าที่ขอมาต้องถูกบีบ
    * ให้อยู่ในช่วงก่อน query แถว (ลิงก์เก่า ?page=9 ของแท็บที่เหลือ 2 หน้าต้องไม่ได้หน้าว่าง)
    */
-  const listWhere = { ...baseWhere, ...(status && status !== 'all' ? { status } : {}) };
+  const { docType: _approvalTypes, ...approvalWhere } = AWAITING_APPROVAL_WHERE;
+  const listWhere =
+    status === AWAITING_APPROVAL_TAB
+      ? { ...baseWhere, ...approvalWhere }
+      : { ...baseWhere, ...(status && status !== 'all' ? { status } : {}) };
+  const awaitingCount = group === 'billing' ? 0 : await prisma.salesDocument.count({ where: { ...baseWhere, ...approvalWhere } });
   const listTotal = await prisma.salesDocument.count({ where: listWhere });
   const pageCount = Math.max(1, Math.ceil(listTotal / PER_PAGE));
   const page = Math.min(Math.max(1, Math.floor(Number(pageParam) || 1)), pageCount);
@@ -146,7 +157,11 @@ export default async function SalesList({ session, group, title, description, ta
                   จึงไม่ควรเริ่มจากข้อความที่โมเดลตีความ */}
               {group === 'quotation' && can(session, 'ai.use') ? <AiQuotationButton /> : null}
               {/* ร้านที่ออกบิลที่ POS: หน้าใบเสร็จพาไป POS ตรง ๆ ไม่เปิดฟอร์มที่ไม่ตัดสต็อก */}
-              {SALES_ISSUE_VIA_POS && group !== 'quotation' ? (
+              {group === 'invoice' ? (
+                <Link href="/sales/new?type=invoice" className="btn btn-primary btn-sm">
+                  สร้างใบแจ้งหนี้
+                </Link>
+              ) : SALES_ISSUE_VIA_POS && group !== 'quotation' ? (
                 <Link href="/pos" className="btn btn-primary btn-sm" title={POS_ONLY_MESSAGE}>
                   ขายหน้าร้าน (POS)
                 </Link>
@@ -222,7 +237,7 @@ export default async function SalesList({ session, group, title, description, ta
         <div className="flex items-center gap-1 px-3 pt-3 border-b border-[var(--color-line)] overflow-x-auto">
           {tabs.map((tab) => {
             const active = status === tab.key;
-            const n = tab.key === 'all' ? total : (countBy[tab.key] ?? 0);
+            const n = tab.key === 'all' ? total : tab.key === AWAITING_APPROVAL_TAB ? awaitingCount : (countBy[tab.key] ?? 0);
             return (
               <Link
                 key={tab.key}
@@ -270,6 +285,9 @@ export default async function SalesList({ session, group, title, description, ta
                       <Link href={`/sales/${doc.id}`} className="text-[var(--color-brand)] font-medium">
                         {doc.docNumber}
                       </Link>
+                      {awaitingApproval(doc) ? (
+                        <span className="block text-[0.6875rem] text-[var(--color-warn)]">รออนุมัติ</span>
+                      ) : null}
                       {doc.acceptedAt ? (
                         <span className="block text-[0.6875rem] text-[var(--color-ok)]">
                           ✓ ลูกค้าเซ็นรับ {formatDateTh(doc.acceptedAt)}

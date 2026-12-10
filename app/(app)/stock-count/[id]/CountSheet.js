@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { ArrowLeft, CircleCheckBig, LoaderCircle, ScanBarcode, Search, Trash2 } from 'lucide-react';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
+import CameraScanButton from '@/components/CameraScanButton';
 import { apiJson } from '@/components/ShopKit';
 import { COUNT_STATUS } from '../StockCountList';
 
@@ -140,6 +141,7 @@ export default function CountSheet({ initial, canManage }) {
                   }
                 }}
               />
+              <CameraScanButton onDetect={scan} continuous className="btn btn-secondary h-11 px-3" title="สแกนด้วยกล้อง" />
               <label className="flex items-center gap-1.5 text-sm">
                 ยิงครั้งละ
                 <input

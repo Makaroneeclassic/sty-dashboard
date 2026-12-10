@@ -14,7 +14,7 @@ import { prisma } from '@/lib/db';
 import { authorize, can, crossCompany } from '@/lib/session';
 import { paymentSummary, validatePayment, PAYMENT_KINDS } from '@/lib/sales-timeline';
 import { convertQuotation } from '@/lib/sales-convert';
-import { SALES_ISSUE_VIA_POS, posFromQuotation } from '@/lib/pos';
+import { SALES_ISSUE_VIA_POS, posFromQuotation, posBillable } from '@/lib/pos';
 import { writeAudit } from '@/lib/audit';
 import { badRequest, created, forbidden, notFound, ok, readJson, routeError } from '@/lib/json';
 
@@ -128,10 +128,9 @@ export async function POST(request, { params }) {
         issued = await convertQuotation(tx, doc, { userId: session.sub, paidAmount: after.paid });
       }
 
+      // ใบเสนอราคา / ใบแจ้งหนี้ที่ยังไม่ตัดสต็อก รับเงินครบแล้ว → ไปออกใบเสร็จที่ POS (ตัดสต็อกตอนนั้น)
       const nextStep =
-        SALES_ISSUE_VIA_POS && doc.docType === 'quotation' && doc.convertedTo.length === 0 && after.fullyPaid
-          ? posFromQuotation(doc.id)
-          : null;
+        posBillable(doc) && doc.convertedTo.length === 0 && after.fullyPaid ? posFromQuotation(doc.id) : null;
       return { payment, summary: after, issued, nextStep };
     });
 

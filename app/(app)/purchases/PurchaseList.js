@@ -50,6 +50,9 @@ export default function PurchaseList({ docs, total, page, pageSize, tab, q, toda
                     <td className="tnum whitespace-nowrap">
                       {doc.docNumber}
                       <div className="text-[10px] text-[var(--color-ink-muted)]">{d(doc.issueDate)}</div>
+                      {doc.status !== 'cancelled' && doc._count && doc._count.attachments === 0 ? (
+                        <div className="text-[10px] text-[var(--color-warn)]">ยังไม่มีรูปบิล</div>
+                      ) : null}
                     </td>
                     <td>{doc.supplierName}</td>
                     <td className="hidden md:table-cell text-xs tnum">{doc.supplierInvoiceNo ?? '—'}</td>
