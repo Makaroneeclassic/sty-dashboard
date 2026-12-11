@@ -96,6 +96,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             unitPrice: price,
             quantity: step,
             discountAmount: 0,
+            description: '',
           },
         ];
       });
@@ -202,7 +203,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             billType,
             partnerId: partner?.id ?? null,
             customer: bill.tax ? customer : undefined,
-            lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount })),
+            lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount, description: l.description || undefined })),
             discountAmount: Number(billDiscount) || 0,
             payment: bill.credit ? undefined : { method, received: method === 'cash' ? received : undefined },
             quotationId: quote?.id ?? undefined,
@@ -369,6 +370,19 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                             {l.lastPrice != null ? ` · ราคาล่าสุดลูกค้านี้ ${money(l.lastPrice)}` : ''}
                             {l.salePrice > 0 && l.unitPrice !== l.salePrice ? ` · ราคาป้าย ${money(l.salePrice)}` : ''}
                           </div>
+                          {/* รายละเอียดเพิ่มเติม — ขึ้นบนใบเสร็จ/ใบกำกับภาษีใต้ชื่อสินค้า (เลขเครื่อง สเปก หมายเหตุ) */}
+                          <textarea
+                            rows={1}
+                            className="textarea mt-1 min-h-0 py-1 px-2 text-xs w-full resize-y"
+                            placeholder="รายละเอียดเพิ่มเติม (ถ้ามี) เช่น เลขเครื่อง/S/N, สเปก"
+                            value={l.description ?? ''}
+                            maxLength={1000}
+                            onChange={(e) => setLine(l.key, { description: e.target.value })}
+                            onInput={(e) => {
+                              e.currentTarget.style.height = 'auto';
+                              e.currentTarget.style.height = `${e.currentTarget.scrollHeight + 2}px`;
+                            }}
+                          />
                         </td>
                         <td>
                           <div className="flex items-center justify-center gap-1">

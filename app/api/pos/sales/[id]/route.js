@@ -16,7 +16,7 @@ export async function GET(request, { params }) {
     const doc = await prisma.salesDocument.findFirst({
       where: { id, companyId: session.companyId },
       include: {
-        items: { orderBy: { sortOrder: 'asc' } },
+        items: { orderBy: { sortOrder: 'asc' }, include: { item: { select: { sku: true } } } },
         createdBy: { select: { fullName: true } },
       },
     });

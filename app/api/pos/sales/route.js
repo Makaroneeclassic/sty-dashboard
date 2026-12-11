@@ -77,7 +77,9 @@ export async function POST(request) {
     if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > quantity * unitPrice) {
       return badRequest(`รายการที่ ${i + 1}: ส่วนลดไม่ถูกต้อง`);
     }
-    lines.push({ itemId: l.itemId, quantity: round2(quantity), unitPrice: round2(unitPrice), discountAmount: round2(discountAmount) });
+    // รายละเอียดที่แคชเชียร์พิมพ์เพิ่มใต้ชื่อสินค้า (เลขเครื่อง · สเปก · หมายเหตุ) — ไม่บังคับ
+    const description = String(l?.description ?? '').trim().slice(0, 1000) || null;
+    lines.push({ itemId: l.itemId, quantity: round2(quantity), unitPrice: round2(unitPrice), discountAmount: round2(discountAmount), description });
   }
 
   const companyId = session.companyId;
@@ -147,7 +149,8 @@ export async function POST(request) {
         sortOrder: i,
         itemId: it.id,
         name: it.name,
-        description: it.sku,
+        // ไม่ได้พิมพ์รายละเอียด = รหัสสินค้า (แบบเดิม) — สลิปแยกออกได้ด้วยการเทียบกับ sku
+        description: l.description || it.sku,
         quantity: l.quantity,
         unitLabel: String(it.unit || 'ชิ้น').slice(0, 32),
         unitPrice: l.unitPrice,
@@ -236,7 +239,7 @@ export async function POST(request) {
             })),
           },
         },
-        include: { items: { orderBy: { sortOrder: 'asc' } } },
+        include: { items: { orderBy: { sortOrder: 'asc' }, include: { item: { select: { sku: true } } } } },
       });
 
       if (!bill.credit && due > 0) {

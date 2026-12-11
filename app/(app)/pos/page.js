@@ -87,6 +87,8 @@ async function loadQuotation(session, id, showCost) {
         unitCost: showCost && it.item.unitCost != null ? Number(it.item.unitCost) : null,
         unitPrice: Number(it.unitPrice),
         quantity: Number(it.quantity),
+        // รายละเอียดจากใบเสนอราคา/ใบแจ้งหนี้ติดมาที่บิลด้วย (แก้ต่อใน POS ได้)
+        description: it.description ?? '',
         discountAmount: Number(it.discountAmount ?? 0),
       });
     } else {
