@@ -4,14 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ArrowLeft, CircleCheckBig, LoaderCircle, ScanBarcode, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, CircleCheckBig, LoaderCircle, Minus, Plus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import CameraScanButton from '@/components/CameraScanButton';
 import { apiJson } from '@/components/ShopKit';
 import { COUNT_STATUS } from '../StockCountList';
 
 /**
- * แผ่นนับสต็อก — ยิงบาร์โค้ด 1 ครั้ง = +1 (หรือ +จำนวนต่อการยิงที่ตั้งไว้)
+ * แผ่นนับสต็อก — สองโหมด:
+ *   • สแกนแล้วกรอกจำนวน — สแกนแล้วขึ้นสินค้า พิมพ์จำนวนแล้วกด เพิ่ม / ลด / ตั้งยอด
+ *     (นับเป็นลัง · นับของกองใหญ่ · แก้ที่นับเกิน) กล้องปิดหลังสแกนแต่ละชิ้นให้กรอกได้
+ *   • ยิงแล้วบวกทันที — ยิง 1 ครั้ง = +1 (หรือ +จำนวนต่อการยิงที่ตั้งไว้) กล้องสแกนต่อเนื่อง
  *
  * หลายเครื่องยิงรอบเดียวกันได้ หน้านี้ดึงยอดล่าสุดทุก 10 วินาทีเพื่อให้เห็นของคนอื่น
  * จำนวนแก้ทับได้ในตาราง (เช่น นับเป็นลังแล้วพิมพ์รวมเอง)
@@ -23,6 +26,20 @@ export default function CountSheet({ initial, canManage }) {
   const [count, setCount] = useState(initial);
   const [step, setStep] = useState('');
   const [last, setLast] = useState(null);
+  /** 'ask' = สแกนแล้วกรอกจำนวน · 'auto' = ยิงแล้วบวกทันที — จำไว้ในเครื่อง */
+  const [mode, setMode] = useState('ask');
+  const [picked, setPicked] = useState(null); // สินค้าที่เพิ่งสแกนในโหมด ask
+  const [qty, setQtyInput] = useState('');
+  const qtyRef = useRef(null);
+  useEffect(() => {
+    const saved = window.localStorage.getItem('stockCountMode');
+    if (saved === 'auto' || saved === 'ask') setMode(saved);
+  }, []);
+  const chooseMode = (m) => {
+    setMode(m);
+    setPicked(null);
+    window.localStorage.setItem('stockCountMode', m);
+  };
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const scanRef = useRef(null);
@@ -49,6 +66,7 @@ export default function CountSheet({ initial, canManage }) {
   async function scan(code) {
     const text = String(code ?? '').trim();
     if (!text || !open) return;
+    if (mode === 'ask') return peek(text);
     try {
       const d = await apiJson(
         await fetch(`/api/stock-counts/${count.id}/lines`, {
@@ -65,6 +83,54 @@ export default function CountSheet({ initial, canManage }) {
     }
   }
   useBarcodeScanner({ onScan: scan, inputRef: scanRef, enabled: open });
+
+  /** โหมดกรอกจำนวน: หาสินค้าก่อน ยังไม่บวก */
+  async function peek(text) {
+    try {
+      const d = await apiJson(
+        await fetch(`/api/stock-counts/${count.id}/lines`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: text, peek: true }),
+        })
+      );
+      setPicked({ ...d.item, countedQty: d.countedQty });
+      setQtyInput('');
+      if (scanRef.current) scanRef.current.value = '';
+      setTimeout(() => qtyRef.current?.focus(), 50);
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  /** เพิ่ม (+) / ลด (−) / ตั้งยอด (=) ให้สินค้าที่สแกนไว้ */
+  async function apply(kind) {
+    if (!picked) return;
+    const n = Number(qty);
+    if (!Number.isFinite(n) || n < 0 || (kind !== 'set' && n === 0) || String(qty).trim() === '') {
+      toast.error(kind === 'set' ? 'กรอกจำนวนที่นับได้' : 'กรอกจำนวนที่จะเพิ่ม/ลด');
+      qtyRef.current?.focus();
+      return;
+    }
+    try {
+      const body = kind === 'set' ? { itemId: picked.id, set: n } : { itemId: picked.id, add: kind === 'sub' ? -n : n };
+      const d = await apiJson(
+        await fetch(`/api/stock-counts/${count.id}/lines`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      );
+      upsertLine(d.line);
+      setPicked((p) => ({ ...p, countedQty: Number(d.line.countedQty) }));
+      setLast({ ...d.line, added: kind === 'set' ? null : kind === 'sub' ? -n : n });
+      setQtyInput('');
+      toast.success(`${picked.name}: นับได้ ${fmt(d.line.countedQty)} ${picked.unit ?? ''}`);
+      scanRef.current?.focus();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
 
   async function setQty(line, value) {
     const v = Number(value);
@@ -141,7 +207,8 @@ export default function CountSheet({ initial, canManage }) {
                   }
                 }}
               />
-              <CameraScanButton onDetect={scan} continuous className="btn btn-secondary h-11 px-3" title="สแกนด้วยกล้อง" />
+              <CameraScanButton onDetect={scan} continuous={mode === 'auto'} className="btn btn-secondary h-11 px-3" title="สแกนด้วยกล้อง" />
+              {mode === 'auto' ? (
               <label className="flex items-center gap-1.5 text-sm">
                 ยิงครั้งละ
                 <input
@@ -154,13 +221,83 @@ export default function CountSheet({ initial, canManage }) {
                   onChange={(e) => setStep(e.target.value)}
                 />
               </label>
+              ) : null}
             </div>
+
+            <div className="inline-flex rounded-lg border border-[var(--color-line)] p-0.5 text-sm">
+              {[
+                ['ask', 'สแกนแล้วกรอกจำนวน'],
+                ['auto', 'ยิงแล้วบวกทันที'],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`px-3 py-1.5 rounded-md ${mode === key ? 'bg-[var(--color-brand)] text-white' : 'text-[var(--color-ink-soft)]'}`}
+                  onClick={() => chooseMode(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {mode === 'ask' && picked ? (
+              <div className="rounded-xl border-2 border-[var(--color-brand)]/40 p-3 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold">{picked.name}</div>
+                    <div className="text-xs tnum text-[var(--color-ink-muted)]">
+                      {picked.sku} · ในระบบ {fmt(picked.quantity)} {picked.unit}
+                    </div>
+                  </div>
+                  <div className="text-end shrink-0">
+                    <div className="text-xs text-[var(--color-ink-muted)]">นับแล้ว</div>
+                    <div className="text-2xl font-bold tnum">
+                      {picked.countedQty == null ? '—' : fmt(picked.countedQty)} <span className="text-sm font-normal">{picked.unit}</span>
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn-ghost btn-sm px-1.5" onClick={() => setPicked(null)} aria-label="ปิด">
+                    <X size={16} />
+                  </button>
+                </div>
+                <input
+                  ref={qtyRef}
+                  type="number"
+                  min="0"
+                  step="any"
+                  inputMode="decimal"
+                  className="input h-12 w-full text-center text-2xl tnum"
+                  placeholder="จำนวน"
+                  value={qty}
+                  onChange={(e) => setQtyInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      apply('add');
+                    }
+                  }}
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <button type="button" className="btn btn-primary h-11" onClick={() => apply('add')}>
+                    <Plus size={16} /> เพิ่ม
+                  </button>
+                  <button type="button" className="btn btn-secondary h-11 text-[var(--color-danger)]" onClick={() => apply('sub')}>
+                    <Minus size={16} /> ลด
+                  </button>
+                  <button type="button" className="btn btn-secondary h-11" onClick={() => apply('set')}>
+                    = ตั้งยอด
+                  </button>
+                </div>
+                <p className="text-xs text-[var(--color-ink-muted)]">
+                  เพิ่ม/ลด = บวกหรือหักจากที่นับไว้ · ตั้งยอด = ใช้ตัวเลขนี้เป็นยอดที่นับได้ทั้งหมด · Enter = เพิ่ม
+                </p>
+              </div>
+            ) : null}
             {last ? (
               <div className="rounded-lg bg-[var(--color-ok-soft)] px-3 py-2 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-medium truncate">{last.item.name}</div>
                   <div className="text-xs tnum text-[var(--color-ink-muted)]">
-                    {last.item.sku} · +{fmt(last.added)}
+                    {last.item.sku} · {last.added == null ? 'ตั้งยอด' : `${last.added > 0 ? '+' : ''}${fmt(last.added)}`}
                   </div>
                 </div>
                 <div className="text-2xl font-bold tnum whitespace-nowrap">
