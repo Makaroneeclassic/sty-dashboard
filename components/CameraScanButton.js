@@ -50,8 +50,19 @@ function ScannerOverlay({ continuous, onDetect, onClose }) {
   const videoRef = useRef(null);
   const stopRef = useRef(() => {});
   const lastRef = useRef({ code: '', at: 0 });
+  /**
+   * callback ทุกตัวเก็บใน ref — กล้องต้องเปิด "ครั้งเดียว" ต่อการกดปุ่ม
+   *
+   * เดิม effect ที่เปิดกล้องผูกกับ onClose ซึ่งถูกสร้างใหม่ทุกครั้งที่หน้า POS อัปเดต →
+   * ปิดกล้องแล้วขอใหม่ทันที ระหว่างที่ตัวเก่ายังปล่อยไม่เสร็จ Android ตอบ NotReadableError
+   * ("กล้องถูกใช้อยู่") ทั้งที่ไม่มีแอปอื่นเปิด
+   */
   const onDetectRef = useRef(onDetect);
   onDetectRef.current = onDetect;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const continuousRef = useRef(continuous);
+  continuousRef.current = continuous;
 
   const [status, setStatus] = useState('starting'); // starting | scanning | error
   const [error, setError] = useState('');
@@ -68,9 +79,9 @@ function ScannerOverlay({ continuous, onDetect, onClose }) {
       navigator.vibrate?.(60);
       setLast(code);
       onDetectRef.current?.(code);
-      if (!continuous) onClose();
+      if (!continuousRef.current) onCloseRef.current?.();
     },
-    [continuous, onClose]
+    []
   );
 
   useEffect(() => {
@@ -84,19 +95,10 @@ function ScannerOverlay({ continuous, onDetect, onClose }) {
       }
       let stream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        });
+        stream = await openCamera();
       } catch (err) {
         setStatus('error');
-        setError(
-          err?.name === 'NotAllowedError'
-            ? 'ไม่ได้รับอนุญาตให้ใช้กล้อง — กดรูปกุญแจ/ตั้งค่าเว็บไซต์ในเบราว์เซอร์ แล้วอนุญาต “กล้อง” จากนั้นลองใหม่'
-            : err?.name === 'NotFoundError'
-              ? 'ไม่พบกล้องในเครื่องนี้'
-              : 'เปิดกล้องไม่ได้ — ปิดแอปอื่นที่ใช้กล้องอยู่แล้วลองใหม่'
-        );
+        setError(cameraErrorText(err));
         return;
       }
       if (cancelled) {
@@ -136,13 +138,14 @@ function ScannerOverlay({ continuous, onDetect, onClose }) {
       cancelled = true;
       stopRef.current();
     };
-  }, [handle]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- เปิดกล้องครั้งเดียวต่อการเปิดหน้าต่าง (ดูหมายเหตุที่ onCloseRef)
+  }, []);
 
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const onKey = (e) => e.key === 'Escape' && onCloseRef.current?.();
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   async function toggleTorch() {
     const track = videoRef.current?.srcObject?.getVideoTracks?.()[0];
@@ -205,6 +208,48 @@ function ScannerOverlay({ continuous, onDetect, onClose }) {
     </div>,
     document.body
   );
+}
+
+/**
+ * เปิดกล้องหลัง — ลองจากเงื่อนไขเข้มไปหาหลวม
+ *
+ * บางเครื่อง (Android บางรุ่น · แท็บเล็ต · โน้ตบุ๊กที่เคาน์เตอร์) ปฏิเสธความละเอียดที่ขอ
+ * หรือไม่มีกล้องหลัง แล้วโยน NotReadableError / OverconstrainedError ทั้งที่กล้องว่าง —
+ * ขอใหม่แบบไม่ระบุอะไรเลยมักเปิดได้ ส่วน "ไม่อนุญาต" ไม่ต้องลองซ้ำ (ผลเหมือนเดิม)
+ */
+async function openCamera() {
+  const attempts = [
+    { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    { facingMode: { ideal: 'environment' } },
+    true,
+  ];
+  let last;
+  for (const video of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: false, video });
+    } catch (err) {
+      last = err;
+      if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') break;
+    }
+  }
+  throw last;
+}
+
+/** ข้อความที่บอกได้จริงว่าเปิดไม่ได้เพราะอะไร — ต่อท้ายชื่อ error ไว้ให้ส่งมาให้ช่างดูได้ */
+function cameraErrorText(err) {
+  const name = err?.name || 'Error';
+  const inApp = /Line\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+  if (inApp) {
+    return 'เปิดกล้องในเบราว์เซอร์ของแอป LINE/Facebook ไม่ได้ — กด ⋯ แล้วเลือก “เปิดในเบราว์เซอร์” (Chrome หรือ Safari) แล้วลองใหม่';
+  }
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'ไม่ได้รับอนุญาตให้ใช้กล้อง — กดรูปกุญแจข้างช่อง URL › การอนุญาต/ตั้งค่าเว็บไซต์ › กล้อง = อนุญาต แล้วรีเฟรชหน้า (iPhone: ตั้งค่า › Safari › กล้อง = อนุญาต)';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return `ไม่พบกล้องที่ใช้ได้ในเครื่องนี้ (${name})`;
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return `ระบบปฏิบัติการไม่ยอมให้เบราว์เซอร์ใช้กล้อง (${name}) — ปิดแท็บอื่นที่เปิดกล้อง หรือปิด-เปิดเบราว์เซอร์ใหม่ ถ้ายังไม่ได้ให้รีสตาร์ทเครื่อง`;
+  }
+  return `เปิดกล้องไม่ได้ (${name}${err?.message ? `: ${err.message}` : ''})`;
 }
 
 /** Chrome Android — BarcodeDetector ในตัว อ่านทุก ~150 ms */
