@@ -822,7 +822,7 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
             </div>
           </div>
 
-          {docType === 'quotation' ? (
+          {docType === 'quotation' || docType === 'invoice' ? (
             /* มัดจำ — กรอกช่องไหนก็ได้ อีกช่องคำนวณให้ · ช่องที่กรอกล่าสุดเป็นตัวหลัก
                (% ตามยอดเมื่อแก้รายการ · จำนวนเงินคงที่) */
             <div className="grid grid-cols-2 gap-3">
