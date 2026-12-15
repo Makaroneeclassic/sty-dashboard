@@ -124,6 +124,8 @@ export async function POST(request) {
       vatRate,
       withholdingRate: body.withholdingRate ?? null,
       depositPercent: body.depositPercent ?? null,
+      // ไม่มี % = มัดจำเป็นจำนวนเงิน
+      depositAmount: body.depositPercent == null ? body.depositAmount ?? null : null,
       paidAmount: body.paidAmount ?? 0,
     });
 

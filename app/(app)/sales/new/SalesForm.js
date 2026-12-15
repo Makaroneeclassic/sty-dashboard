@@ -41,6 +41,8 @@ function initialForm(doc) {
       vatRate: 0,
       withholdingRate: '',
       depositPercent: '',
+      depositAmount: '',
+      depositMode: 'percent',
       notes: '',
       terms: '',
       internalNotes: '',
@@ -65,6 +67,9 @@ function initialForm(doc) {
     vatRate: Number(doc.vatRate ?? 0),
     withholdingRate: numOrBlank(doc.withholdingRate),
     depositPercent: numOrBlank(doc.depositPercent),
+    // ไม่มี % แต่มียอดมัดจำ = ใบนี้กรอกมัดจำเป็นจำนวนเงิน
+    depositAmount: doc.depositPercent == null && Number(doc.depositAmount) > 0 ? String(Number(doc.depositAmount)) : '',
+    depositMode: doc.depositPercent == null && Number(doc.depositAmount) > 0 ? 'amount' : 'percent',
     notes: doc.notes ?? '',
     terms: doc.terms ?? '',
     internalNotes: doc.internalNotes ?? '',
@@ -203,7 +208,7 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
         vatMode: form.vatMode,
         vatRate: Number(form.vatRate) || 0,
         withholdingRate: form.withholdingRate === '' ? null : Number(form.withholdingRate),
-        depositPercent: form.depositPercent === '' ? null : Number(form.depositPercent),
+        ...depositInput(form),
       }),
     [items, form]
   );
@@ -231,8 +236,9 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
         ...form,
         items: filled,
         withholdingRate: form.withholdingRate === '' ? null : Number(form.withholdingRate),
-        depositPercent: form.depositPercent === '' ? null : Number(form.depositPercent),
+        ...depositInput(form),
       };
+      delete payload.depositMode;
       const res = editing
         ? await fetch(`/api/sales/${initialDoc.id}`, {
             method: 'PATCH',
@@ -768,9 +774,47 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
           </div>
 
           {docType === 'quotation' ? (
-            <div className="field">
-              <label className="label" htmlFor="sd-dep">มัดจำ %</label>
-              <input id="sd-dep" type="number" min="0" max="100" step="5" className="input tnum" placeholder="ไม่เก็บมัดจำ" value={form.depositPercent} onChange={set('depositPercent')} />
+            /* มัดจำ — กรอกช่องไหนก็ได้ อีกช่องคำนวณให้ · ช่องที่กรอกล่าสุดเป็นตัวหลัก
+               (% ตามยอดเมื่อแก้รายการ · จำนวนเงินคงที่) */
+            <div className="grid grid-cols-2 gap-3">
+              <div className="field mb-0">
+                <label className="label" htmlFor="sd-dep">มัดจำ %</label>
+                <input
+                  id="sd-dep"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  inputMode="decimal"
+                  className={`input tnum ${form.depositMode !== 'amount' ? '' : 'text-[var(--color-ink-muted)]'}`}
+                  placeholder="ไม่เก็บมัดจำ"
+                  value={
+                    form.depositMode !== 'amount'
+                      ? form.depositPercent
+                      : totals.grandTotal > 0 && totals.depositAmount > 0
+                        ? String(Math.round((totals.depositAmount / totals.grandTotal) * 10000) / 100)
+                        : ''
+                  }
+                  onChange={(e) => setForm((f) => ({ ...f, depositMode: 'percent', depositPercent: e.target.value, depositAmount: '' }))}
+                />
+              </div>
+              <div className="field mb-0">
+                <label className="label" htmlFor="sd-dep-amt">มัดจำ (บาท)</label>
+                <input
+                  id="sd-dep-amt"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  className={`input tnum ${form.depositMode === 'amount' ? '' : 'text-[var(--color-ink-muted)]'}`}
+                  placeholder="ไม่เก็บมัดจำ"
+                  value={form.depositMode === 'amount' ? form.depositAmount : totals.depositAmount > 0 ? String(totals.depositAmount) : ''}
+                  onChange={(e) => setForm((f) => ({ ...f, depositMode: 'amount', depositAmount: e.target.value, depositPercent: '' }))}
+                />
+              </div>
+              {form.depositMode === 'amount' && Number(form.depositAmount) > totals.grandTotal && totals.grandTotal > 0 ? (
+                <p className="col-span-2 text-xs text-[var(--color-warn)]">มัดจำเกินยอดรวม — ระบบใช้เท่ากับยอดรวม</p>
+              ) : null}
             </div>
           ) : null}
 
@@ -893,4 +937,16 @@ function DescriptionBox({ id, value, onChange, placeholder }) {
       onChange={(e) => onChange(e.target.value)}
     />
   );
+}
+
+/**
+ * มัดจำที่ส่งไปคำนวณ/บันทึก — ส่งเฉพาะช่องที่ผู้ใช้กรอก (อีกช่องเป็นแค่ตัวเลขที่คำนวณให้ดู)
+ * % → depositPercent · จำนวนเงิน → depositPercent: null + depositAmount
+ */
+function depositInput(form) {
+  if (form.depositMode === 'amount') {
+    const n = Number(form.depositAmount);
+    return { depositPercent: null, depositAmount: form.depositAmount === '' || !(n > 0) ? null : n };
+  }
+  return { depositPercent: form.depositPercent === '' ? null : Number(form.depositPercent), depositAmount: null };
 }

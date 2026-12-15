@@ -114,6 +114,8 @@ export async function PATCH(request, { params }) {
           vatRate,
           withholdingRate: body.withholdingRate ?? null,
           depositPercent: body.depositPercent ?? null,
+          // ไม่มี % = มัดจำเป็นจำนวนเงิน
+          depositAmount: body.depositPercent == null ? body.depositAmount ?? null : null,
           paidAmount: Number(doc.paidAmount ?? 0),
         });
 
