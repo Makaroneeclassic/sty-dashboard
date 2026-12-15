@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import {
-  Ban, Banknote, CircleCheckBig, FileText, LoaderCircle, Minus, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
+  Ban, Banknote, CircleCheckBig, FileText, LoaderCircle, Minus, Pencil, Plus, Printer, ScanBarcode, Search, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
 import WarrantyPanel from '@/components/WarrantyPanel';
@@ -688,6 +688,7 @@ function ProductSearch({ onPick }) {
 function PartnerPicker({ value, onChange, canCreate }) {
   const [q, setQ] = useState('');
   const [list, setList] = useState([]);
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     const text = q.trim();
     if (text.length < 1) {
@@ -726,10 +727,36 @@ function PartnerPicker({ value, onChange, canCreate }) {
             {value.useLastPrice ? ' · ใช้ราคาล่าสุดของลูกค้า' : ''}
             {value.creditDays ? ` · เครดิต ${value.creditDays} วัน` : ''}
           </div>
+          {/* ข้อมูลที่ใบกำกับภาษีต้องใช้ — ขาดอะไรเห็นทันที กดดินสอเติมได้เลย */}
+          <div className="text-xs tnum">
+            {value.taxId ? (
+              <span className="text-[var(--color-ink-muted)]">เลขภาษี {value.taxId}{value.taxBranch ? ` · สาขา ${value.taxBranch}` : ''}</span>
+            ) : (
+              <span className="text-[var(--color-warn)]">ยังไม่มีเลขผู้เสียภาษี</span>
+            )}
+            {value.address ? null : <span className="text-[var(--color-warn)]"> · ยังไม่มีที่อยู่</span>}
+          </div>
         </div>
-        <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onChange(null)} aria-label="ล้างลูกค้า">
-          <X size={14} />
-        </button>
+        <div className="flex shrink-0">
+          {canCreate ? (
+            <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => setEditing(true)} aria-label="แก้ข้อมูลลูกค้า" title="แก้ข้อมูลลูกค้า">
+              <Pencil size={14} />
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onChange(null)} aria-label="ล้างลูกค้า">
+            <X size={14} />
+          </button>
+        </div>
+        {editing ? (
+          <PartnerEditDialog
+            partnerId={value.id}
+            onClose={() => setEditing(false)}
+            onSaved={(p) => {
+              setEditing(false);
+              onChange({ ...value, ...p });
+            }}
+          />
+        ) : null}
       </div>
     );
   }
@@ -753,6 +780,159 @@ function PartnerPicker({ value, onChange, canCreate }) {
           ไม่พบ — <Link href="/partners" className="underline">เพิ่มลูกค้าใหม่</Link>
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * แก้ข้อมูลลูกค้าจากหน้า POS — ลูกค้าเก่าหลายรายยังไม่มีเลขผู้เสียภาษี/ที่อยู่ในทะเบียน
+ * แต่มาขอใบกำกับภาษีที่เคาน์เตอร์ บันทึกลงทะเบียนลูกค้าเลย ครั้งหน้าไม่ต้องกรอกซ้ำ
+ */
+function PartnerEditDialog({ partnerId, onClose, onSaved }) {
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  // onClose ถูกสร้างใหม่ทุกครั้งที่หน้า POS อัปเดต — เก็บใน ref ไม่ให้โหลดฟอร์มใหม่ทับสิ่งที่กำลังพิมพ์
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/partners/${partnerId}`)
+      .then(apiJson)
+      .then(({ partner }) => {
+        if (!alive) return;
+        const a = partner.addresses.find((x) => x.isDefault) ?? partner.addresses[0] ?? {};
+        setForm({
+          name: partner.name ?? '',
+          taxId: partner.taxId ?? '',
+          taxBranch: partner.taxBranch ?? '',
+          mobile: partner.mobile ?? '',
+          phone: partner.phone ?? '',
+          email: partner.email ?? '',
+          addressLine: a.addressLine ?? '',
+          province: a.province ?? '',
+          postalCode: a.postalCode ?? '',
+        });
+      })
+      .catch((err) => {
+        toast.error(err.message);
+        closeRef.current();
+      });
+    return () => {
+      alive = false;
+    };
+  }, [partnerId]);
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const taxId = form.taxId.replace(/\D/g, '');
+      const { partner } = await apiJson(
+        await fetch(`/api/partners/${partnerId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: form.name,
+            taxId,
+            // มีเลขภาษีแต่ไม่ได้ใส่สาขา = สำนักงานใหญ่
+            taxBranch: form.taxBranch.replace(/\D/g, '') || (taxId ? '00000' : ''),
+            mobile: form.mobile,
+            phone: form.phone,
+            email: form.email,
+            address: { addressLine: form.addressLine, province: form.province, postalCode: form.postalCode },
+          }),
+        })
+      );
+      toast.success('บันทึกข้อมูลลูกค้าแล้ว');
+      onSaved({
+        name: partner.name,
+        taxId: partner.taxId,
+        taxBranch: partner.taxBranch,
+        mobile: partner.mobile,
+        phone: partner.phone,
+        address: [form.addressLine, form.province, form.postalCode].map((x) => x.trim()).filter(Boolean).join(' '),
+      });
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onClick={onClose}>
+      <form
+        onSubmit={save}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[var(--color-surface)] shadow-xl text-start"
+      >
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--color-line)]">
+          <h3 className="font-semibold flex items-center gap-2">
+            <Pencil size={16} /> แก้ข้อมูลลูกค้า
+          </h3>
+          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={onClose} aria-label="ปิด">
+            <X size={16} />
+          </button>
+        </div>
+        {!form ? (
+          <div className="p-8 grid place-items-center">
+            <LoaderCircle size={20} className="animate-spin" />
+          </div>
+        ) : (
+          <div className="p-5 grid gap-3 sm:grid-cols-2">
+            <label className="sm:col-span-2 text-sm">
+              <span className="label">ชื่อลูกค้า / บริษัท *</span>
+              <input className="input" value={form.name} onChange={set('name')} required autoFocus />
+            </label>
+            <label className="text-sm">
+              <span className="label">เลขผู้เสียภาษี 13 หลัก</span>
+              <input className="input tnum" inputMode="numeric" maxLength={17} value={form.taxId} onChange={set('taxId')} placeholder="ไม่มีเว้นว่าง" />
+            </label>
+            <label className="text-sm">
+              <span className="label">สาขา (5 หลัก)</span>
+              <input className="input tnum" inputMode="numeric" maxLength={5} value={form.taxBranch} onChange={set('taxBranch')} placeholder="00000 = สำนักงานใหญ่" />
+            </label>
+            <label className="text-sm">
+              <span className="label">มือถือ</span>
+              <input className="input tnum" inputMode="tel" value={form.mobile} onChange={set('mobile')} />
+            </label>
+            <label className="text-sm">
+              <span className="label">โทรศัพท์</span>
+              <input className="input tnum" inputMode="tel" value={form.phone} onChange={set('phone')} />
+            </label>
+            <label className="sm:col-span-2 text-sm">
+              <span className="label">อีเมล</span>
+              <input className="input" type="email" value={form.email} onChange={set('email')} />
+            </label>
+            <label className="sm:col-span-2 text-sm">
+              <span className="label">ที่อยู่ออกบิล</span>
+              <textarea className="textarea min-h-16" value={form.addressLine} onChange={set('addressLine')} placeholder="เลขที่ ถนน แขวง/ตำบล เขต/อำเภอ" />
+            </label>
+            <label className="text-sm">
+              <span className="label">จังหวัด</span>
+              <input className="input" value={form.province} onChange={set('province')} />
+            </label>
+            <label className="text-sm">
+              <span className="label">รหัสไปรษณีย์</span>
+              <input className="input tnum" inputMode="numeric" maxLength={5} value={form.postalCode} onChange={set('postalCode')} />
+            </label>
+            <p className="sm:col-span-2 text-xs text-[var(--color-ink-muted)]">
+              บันทึกลงทะเบียนลูกค้า — ใช้กับบิลนี้และครั้งต่อไป · ใบกำกับภาษีต้องมีชื่อ เลขผู้เสียภาษี และที่อยู่
+            </p>
+          </div>
+        )}
+        <div className="flex justify-end gap-2 px-5 py-3 border-t border-[var(--color-line)]">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+            ยกเลิก
+          </button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form}>
+            {busy ? <LoaderCircle size={14} className="animate-spin" /> : null} บันทึก
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
