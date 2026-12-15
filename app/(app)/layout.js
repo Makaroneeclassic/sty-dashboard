@@ -8,6 +8,7 @@ import { currentCompanyView } from '@/lib/company-filter';
 import { serialise } from '@/lib/json';
 import { prisma } from '@/lib/db';
 import { AWAITING_APPROVAL_WHERE } from '@/lib/sales-approval';
+import { approvalCount } from '@/lib/approval-inbox';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,6 +64,21 @@ export default async function AppLayout({ children }) {
         ...sec,
         items: sec.items.map((it) => (hrefCount[it.href] > 0 ? { ...it, badge: hrefCount[it.href] } : it)),
       }));
+    }
+  } catch {
+    // ตัวเลขบนเมนูไม่คุ้มกับการทำให้ทุกหน้าเปิดไม่ได้
+  }
+
+  // ตัวเลขบนเมนู "รออนุมัติ" — รวมทุกหมวดที่คนนี้อนุมัติได้ (lib/approval-inbox.js)
+  try {
+    if (can(session, 'approvals.inbox')) {
+      const n = await approvalCount(session);
+      if (n > 0) {
+        sections = sections.map((sec) => ({
+          ...sec,
+          items: sec.items.map((it) => (it.href === '/approvals' ? { ...it, badge: n } : it)),
+        }));
+      }
     }
   } catch {
     // ตัวเลขบนเมนูไม่คุ้มกับการทำให้ทุกหน้าเปิดไม่ได้
