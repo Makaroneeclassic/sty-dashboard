@@ -74,7 +74,6 @@ export default async function SalesDetailPage({ params }) {
   // QR บน A4 เฉพาะบิลที่แนบรูปใบรับประกันแล้ว (แผงแนบรูปด้านล่างยังเห็นลิงก์เสมอ)
   const warranty = await warrantyQr(doc, { onlyWithPhotos: true }).catch(() => null);
   // หน้าตาที่พิมพ์ให้ลูกค้า — ใบเสร็จเงินสดอาจไม่มีหัวบริษัท (ตั้งที่หน้าข้อมูลบริษัท)
-  const printDoc = serialise(presentForPrint({ ...doc, issuer: doc.issuerSnapshot }, doc.company));
   // เห็นใบของบริษัทอื่นได้เมื่อสิทธิ์ "ดูเอกสารขาย" มีขอบเขตทุกบริษัท
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
 
@@ -107,6 +106,13 @@ export default async function SalesDetailPage({ params }) {
       : [];
 
   const payments = doc.payments.length > 0 ? doc.payments : inherited;
+  // เอกสารที่พิมพ์/บันทึก JPG — แนบเงินที่รับแล้วพร้อมวันที่ (lib/sales-received.js)
+  const printDoc = serialise(
+    presentForPrint(
+      { ...doc, issuer: doc.issuerSnapshot, receivedPayments: payments.map((p) => ({ amount: Number(p.amount), paidAt: p.paidAt, kind: p.kind })) },
+      doc.company
+    )
+  );
 
   // ยอดที่ยังเก็บไม่ได้ — ใช้ตัดสินว่าต้องมีแผงติดตามหนี้ไหม
   const paidTotal = payments.reduce((sum, p) => sum + Number(p.amount), 0);

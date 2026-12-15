@@ -5,6 +5,7 @@ import { getSession, crossCompany } from '@/lib/session';
 import { serialise, isUuid } from '@/lib/json';
 import DocumentView from '@/components/DocumentView';
 import { presentForPrint } from '@/lib/pos';
+import { receivedPaymentsOf } from '@/lib/sales-received';
 import PrintButton from '@/components/PrintButton';
 import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
@@ -31,6 +32,8 @@ export default async function PrintSalesDocPage({ params }) {
     include: {
       items: { orderBy: { sortOrder: 'asc' } },
       company: { select: { cashReceiptPlain: true, lineOfficialId: true } },
+      payments: { orderBy: { paidAt: 'asc' } },
+      convertedFrom: { select: { payments: { orderBy: { paidAt: 'asc' } } } },
     },
   });
 
@@ -75,7 +78,7 @@ export default async function PrintSalesDocPage({ params }) {
 
       <div className={`doc-stage${gate.ok ? '' : ' doc-locked'}`}>
         <DocumentView
-          doc={serialise(presentForPrint({ ...doc, issuer: doc.issuerSnapshot }, doc.company))}
+          doc={serialise(presentForPrint({ ...doc, issuer: doc.issuerSnapshot, receivedPayments: receivedPaymentsOf(doc) }, doc.company))}
           warranty={warranty}
           signature={
             doc.acceptedSignature

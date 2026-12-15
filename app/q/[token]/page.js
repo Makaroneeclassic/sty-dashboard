@@ -7,6 +7,7 @@ import PrintButton from '@/components/PrintButton';
 import SaveJpgButton from '@/components/SaveJpgButton';
 import { SALES_DOC_TYPES } from '@/lib/tax';
 import AcceptPanel from './AcceptPanel';
+import { receivedPaymentsOf } from '@/lib/sales-received';
 
 export const dynamic = 'force-dynamic';
 export const metadata = {
@@ -27,7 +28,12 @@ export default async function PublicQuotationPage({ params }) {
     token && token.length >= 16
       ? await prisma.salesDocument.findUnique({
           where: { shareTokenHash: sha256(token) },
-          include: { items: { orderBy: { sortOrder: 'asc' } } },
+          include: {
+            items: { orderBy: { sortOrder: 'asc' } },
+            // เงินที่รับแล้วพร้อมวันที่ — ลูกค้าเห็นบนลิงก์ว่าจ่ายมัดจำไปแล้ว (เฉพาะยอด/วันที่/ประเภท)
+            payments: { orderBy: { paidAt: 'asc' }, select: { amount: true, paidAt: true, kind: true } },
+            convertedFrom: { select: { payments: { orderBy: { paidAt: 'asc' }, select: { amount: true, paidAt: true, kind: true } } } },
+          },
         })
       : null;
 
@@ -84,7 +90,7 @@ export default async function PublicQuotationPage({ params }) {
 
       <div className="doc-stage">
         <DocumentView
-          doc={serialise({ ...doc, issuer, companySignatureSrc })}
+          doc={serialise({ ...doc, issuer, companySignatureSrc, receivedPayments: receivedPaymentsOf(doc) })}
           signature={
             doc.acceptedSignature
               ? {
@@ -137,5 +143,6 @@ function jpgDoc(doc, issuer, companySignatureSrc) {
   const { signatureKey, stampKey, logoKey, ...publicIssuer } = issuer;
   out.issuer = publicIssuer;
   out.companySignatureSrc = companySignatureSrc;
+  out.receivedPayments = receivedPaymentsOf(doc);
   return serialise(out);
 }

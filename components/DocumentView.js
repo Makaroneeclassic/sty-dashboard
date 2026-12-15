@@ -1,6 +1,7 @@
 import { formatBaht, formatDateTh } from '@/lib/thai';
 import { bahtText, SALES_DOC_TYPES, CUSTOMER_SIGN } from '@/lib/tax';
 import { photoUrl } from '@/lib/photos';
+import { receivedSummary } from '@/lib/sales-received';
 
 /**
  * เอกสารขายในรูปแบบกระดาษ A4 — ใช้ร่วมกันทั้ง 3 ที่:
@@ -23,6 +24,7 @@ export default function DocumentView({ doc, signature, warranty = null }) {
   const issuer = doc.issuer ?? doc.issuerSnapshot ?? {};
   const showVat = doc.vatMode !== 'none';
   const companySign = resolveCompanySignature(doc, issuer);
+  const received = receivedSummary(doc);
 
   /**
    * ส่วนลดต้องเห็นบนเอกสาร — ไม่ใช่ซ่อนอยู่ในราคาสุทธิของบรรทัด
@@ -237,6 +239,21 @@ export default function DocumentView({ doc, signature, warranty = null }) {
               <dt>มัดจำ {doc.depositPercent ? `${Number(doc.depositPercent)}%` : ''}</dt>
               <dd className="tnum">{formatBaht(doc.depositAmount, { symbol: false })}</dd>
             </div>
+          ) : null}
+          {/* เงินที่รับแล้ว (มัดจำ/งวด) พร้อมวันที่ — ลูกค้าเห็นว่าจ่ายไปเมื่อไรและเหลือเท่าไร */}
+          {received ? (
+            <>
+              {received.rows.map((r, i) => (
+                <div key={i}>
+                  <dt>{r.label}</dt>
+                  <dd className="tnum">-{formatBaht(r.amount, { symbol: false })}</dd>
+                </div>
+              ))}
+              <div className="doc-total-row">
+                <dt>คงเหลือต้องชำระ</dt>
+                <dd className="tnum">{formatBaht(received.balance, { symbol: false })}</dd>
+              </div>
+            </>
           ) : null}
         </dl>
       </section>
