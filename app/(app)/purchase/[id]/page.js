@@ -3,7 +3,7 @@ import CompanyHeading from '@/components/CompanyHeading';
 import CostCenterSelect from '@/components/CostCenterSelect';
 import { listBusinessLines } from '@/lib/business/registry';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, PackagePlus } from 'lucide-react';
+import { ArrowLeft, FileDown, PackagePlus } from 'lucide-react';
 import { prisma } from '@/lib/db';
 import { getSession } from '@/lib/session';
 import { can } from '@/lib/rbac';
@@ -115,6 +115,12 @@ export default async function PurchaseDetailPage({ params }) {
         </div>
 
         <PurchaseActions id={row.id} companyId={row.companyId} actions={serialise(actions)} />
+        {/* ใบสั่งซื้อส่งผู้ขาย — บันทึกเป็น PDF ได้เมื่ออนุมัติแล้ว */}
+        {['approved', 'ordered', 'received'].includes(row.status) ? (
+          <Link href={`/purchase/${row.id}/print`} target="_blank" className="btn btn-secondary btn-sm mt-2">
+            <FileDown size={15} /> ใบสั่งซื้อ (บันทึกเป็น PDF ส่งผู้ขาย)
+          </Link>
+        ) : null}
         {/* ของเข้าคลัง: สต็อกเพิ่มผ่านใบรับสินค้าเท่านั้น — ปุ่มนี้เติมรายการจากใบขอซื้อให้ */}
         {['approved', 'ordered', 'received'].includes(row.status) &&
         row.companyId === session.companyId &&
