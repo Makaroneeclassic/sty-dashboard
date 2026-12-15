@@ -492,7 +492,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                   <div className="text-xs font-medium">ข้อมูลลูกค้าบนใบกำกับภาษี</div>
                   <input className="input h-8 text-sm" placeholder="ชื่อลูกค้า / บริษัท" value={customer.name} onChange={(e) => setCustomer((c) => ({ ...c, name: e.target.value }))} />
                   <div className="flex gap-1.5">
-                    <input className="input h-8 text-sm tnum flex-1" inputMode="numeric" placeholder="เลขผู้เสียภาษี 13 หลัก" value={customer.taxId} onChange={(e) => setCustomer((c) => ({ ...c, taxId: e.target.value.replace(/\D/g, '').slice(0, 13) }))} />
+                    <input className="input h-8 text-sm tnum flex-1" inputMode="numeric" placeholder="เลขผู้เสียภาษี (ไม่มีเว้นว่าง)" value={customer.taxId} onChange={(e) => setCustomer((c) => ({ ...c, taxId: e.target.value.replace(/\D/g, '').slice(0, 13) }))} />
                     <input className="input h-8 text-sm tnum w-24" inputMode="numeric" placeholder="สาขา" value={customer.branch} onChange={(e) => setCustomer((c) => ({ ...c, branch: e.target.value.replace(/\D/g, '').slice(0, 5) }))} />
                   </div>
                   <textarea className="input text-sm min-h-14" placeholder="ที่อยู่" value={customer.address} onChange={(e) => setCustomer((c) => ({ ...c, address: e.target.value }))} />
