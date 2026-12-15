@@ -217,7 +217,10 @@ export default function PaymentPanel({
             {[
               { label: 'มัดจำ 50%', amount: round2(summary.total / 2), kind: 'deposit', percent: 50 },
               { label: 'มัดจำ 30%', amount: round2(summary.total * 0.3), kind: 'deposit', percent: 30 },
-              { label: `ยอดคงเหลือ ${formatBaht(summary.outstanding, { decimals: 0 })}`, amount: summary.outstanding, kind: payments.length > 0 ? 'balance' : 'deposit', percent: null },
+              // ยังไม่เคยรับเงิน = ลูกค้าจ่ายครบทั้งใบครั้งเดียว · เคยรับแล้ว = ยอดที่เหลือ
+              payments.length === 0
+                ? { label: `ชำระยอดเต็ม ${formatBaht(summary.outstanding, { decimals: 0 })}`, amount: summary.outstanding, kind: 'full', percent: null }
+                : { label: `ยอดคงเหลือ ${formatBaht(summary.outstanding, { decimals: 0 })}`, amount: summary.outstanding, kind: 'balance', percent: null },
             ]
               .filter((preset) => preset.amount > 0 && preset.amount <= summary.outstanding + 0.01)
               .map((preset) => (
