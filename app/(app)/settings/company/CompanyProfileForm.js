@@ -284,7 +284,23 @@ export default function CompanyProfileForm({ companies, selectedId, activeTab, o
               <Field label="รหัสไปรษณีย์" id="c-post" value={form.postalCode} onChange={set('postalCode')} maxLength={5} />
               <Field label="โทรศัพท์" id="c-phone" value={form.phone} onChange={set('phone')} />
               <Field label="อีเมล" id="c-email" type="email" value={form.email} onChange={set('email')} />
-              <Field label="เว็บไซต์" id="c-web" value={form.website} onChange={set('website')} full />
+              <Field label="LINE Official" id="c-line" value={form.lineOfficialId} onChange={set('lineOfficialId')} placeholder="@sty99" maxLength={50} />
+              <Field label="เว็บไซต์" id="c-web" value={form.website} onChange={set('website')} />
+              <label className="sm:col-span-2 flex items-start gap-3 p-3 rounded-lg border border-[var(--color-line-strong)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 mt-0.5 accent-[var(--color-brand)]"
+                  checked={Boolean(form.cashReceiptPlain)}
+                  onChange={setBool('cashReceiptPlain')}
+                />
+                <span>
+                  <span className="block text-sm font-medium">ใบเสร็จเงินสด (POS) ไม่แสดงหัวบริษัท</span>
+                  <span className="block text-xs text-[var(--color-ink-soft)] mt-0.5">
+                    หัวบิลเป็นคำว่า &ldquo;ใบเสร็จรับเงิน&rdquo; ตัวใหญ่ ไม่มีชื่อ ที่อยู่ เลขภาษี · ไม่พิมพ์บรรทัด VAT และหมายเหตุท้ายบิล ·
+                    ยังมีเบอร์โทรและ LINE · ใช้กับสลิป ใบ A4 และไฟล์ JPG ของบิล &ldquo;ใบเสร็จ&rdquo; เท่านั้น (ใบกำกับภาษีและขายเชื่อมีหัวบริษัทเหมือนเดิม) · มีผลกับการพิมพ์ซ้ำบิลเก่าด้วย
+                  </span>
+                </span>
+              </label>
               <Field label="ผู้มีอำนาจลงนาม" id="c-signer" value={form.authorizedSigner} onChange={set('authorizedSigner')} />
               <Field label="ตำแหน่ง" id="c-signerpos" value={form.signerPosition} onChange={set('signerPosition')} />
             </div>

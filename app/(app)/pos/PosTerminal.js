@@ -234,6 +234,19 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
     printHtml({ title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName, ...extra }) });
   }
 
+  /**
+   * พิมพ์สลิปจากหน้าจอหลังขาย — ดึงบิลใหม่ก่อน เพราะ QR ใบรับประกันขึ้นเมื่อแนบรูปแล้ว
+   * (แนบในหน้าจอนี้หลังขายเสร็จ) · ดึงไม่ได้ก็พิมพ์จากข้อมูลที่มีอยู่
+   */
+  async function printLatest(doc, extra) {
+    try {
+      const { doc: fresh } = await apiJson(await fetch(`/api/pos/sales/${doc.id}`));
+      printReceipt(fresh, extra);
+    } catch {
+      printReceipt(doc, extra);
+    }
+  }
+
   async function reprint(id) {
     try {
       const { doc } = await apiJson(await fetch(`/api/pos/sales/${id}`));
@@ -613,7 +626,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
               </p>
             ) : null}
             <div className="flex gap-2 justify-center pt-2">
-              <button type="button" className="btn btn-secondary" onClick={() => printReceipt(result.doc, { received: result.received, change: result.change, deposit: result.depositApplied })}>
+              <button type="button" className="btn btn-secondary" onClick={() => printLatest(result.doc, { received: result.received, change: result.change, deposit: result.depositApplied })}>
                 <Printer size={16} /> พิมพ์สลิป
               </button>
               <a href={`/sales/${result.doc.id}/print`} target="_blank" rel="noreferrer" className="btn btn-secondary" title="พิมพ์เอกสาร A4 สำหรับลูกค้าบริษัท">

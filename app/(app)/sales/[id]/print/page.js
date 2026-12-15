@@ -4,6 +4,7 @@ import { warrantyQr } from '@/lib/warranty';
 import { getSession, crossCompany } from '@/lib/session';
 import { serialise, isUuid } from '@/lib/json';
 import DocumentView from '@/components/DocumentView';
+import { presentForPrint } from '@/lib/pos';
 import PrintButton from '@/components/PrintButton';
 import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
@@ -27,12 +28,15 @@ export default async function PrintSalesDocPage({ params }) {
 
   const doc = await prisma.salesDocument.findUnique({
     where: { id },
-    include: { items: { orderBy: { sortOrder: 'asc' } } },
+    include: {
+      items: { orderBy: { sortOrder: 'asc' } },
+      company: { select: { cashReceiptPlain: true, lineOfficialId: true } },
+    },
   });
 
   if (!doc || doc.deletedAt) notFound();
   // QR หน้ารับประกันบนเอกสาร A4 — เฉพาะบิลขายที่ออกแล้ว (ใบเสนอราคา/ร่าง/ยกเลิกได้ null)
-  const warranty = await warrantyQr(doc).catch(() => null);
+  const warranty = await warrantyQr(doc, { onlyWithPhotos: true }).catch(() => null);
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
 
   /**
@@ -71,7 +75,7 @@ export default async function PrintSalesDocPage({ params }) {
 
       <div className={`doc-stage${gate.ok ? '' : ' doc-locked'}`}>
         <DocumentView
-          doc={serialise({ ...doc, issuer: doc.issuerSnapshot })}
+          doc={serialise(presentForPrint({ ...doc, issuer: doc.issuerSnapshot }, doc.company))}
           warranty={warranty}
           signature={
             doc.acceptedSignature

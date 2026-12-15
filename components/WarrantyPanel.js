@@ -74,7 +74,8 @@ export default function WarrantyPanel({ documentId, items = [], compact = false 
       </div>
       <div className={compact ? 'space-y-3' : 'card-body space-y-3'}>
         <p className="text-xs text-[var(--color-ink-muted)]">
-          ถ่ายรูปใบรับประกันของผู้ผลิตแนบไว้ ลูกค้าสแกน QR บนใบเสร็จแล้วเปิดดูหรือแจ้งเคลมได้เอง
+          ถ่ายรูปใบรับประกันของผู้ผลิตแนบไว้ ลูกค้าสแกน QR บนใบเสร็จแล้วเปิดดูหรือแจ้งเคลมได้เอง ·
+          QR พิมพ์บนใบเสร็จเฉพาะบิลที่แนบรูปแล้ว — แนบเสร็จกด &ldquo;พิมพ์สลิป&rdquo; อีกครั้ง
         </p>
 
         {state.photos.length ? (
@@ -136,7 +137,9 @@ export default function WarrantyPanel({ documentId, items = [], compact = false 
               dangerouslySetInnerHTML={{ __html: state.page.svg }}
             />
             <div className="min-w-0 text-xs space-y-1">
-              <p className="text-[var(--color-ink-muted)]">QR นี้พิมพ์อยู่บนใบเสร็จและใบกำกับภาษี</p>
+              <p className="text-[var(--color-ink-muted)]">
+                {state.photos.length ? 'QR นี้พิมพ์อยู่บนใบเสร็จและใบกำกับภาษี' : 'QR จะขึ้นบนใบเสร็จเมื่อแนบรูปใบรับประกันแล้ว'}
+              </p>
               <div className="flex flex-wrap gap-2">
                 <a href={state.page.url} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm px-2">
                   <ExternalLink size={13} /> เปิดหน้าที่ลูกค้าเห็น

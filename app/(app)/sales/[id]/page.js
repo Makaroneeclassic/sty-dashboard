@@ -8,6 +8,7 @@ import { can } from '@/lib/rbac';
 import { serialise, isUuid } from '@/lib/json';
 import { Card, StatusBadge } from '@/components/ui';
 import DocumentView from '@/components/DocumentView';
+import { presentForPrint } from '@/lib/pos';
 import PrintButton from '@/components/PrintButton';
 import SaveJpgButton from '@/components/SaveJpgButton';
 import { executiveSignatureGate } from '@/lib/sales-approval';
@@ -54,7 +55,7 @@ export default async function SalesDetailPage({ params }) {
     where: { id },
     include: {
       items: { orderBy: { sortOrder: 'asc' } },
-      company: { select: { name: true, code: true, vatRegistered: true, signatureKey: true } },
+      company: { select: { name: true, code: true, vatRegistered: true, signatureKey: true, cashReceiptPlain: true, lineOfficialId: true } },
       createdBy: { select: { fullName: true } },
       payments: { orderBy: { paidAt: 'asc' } },
       whtCertificates: { orderBy: { createdAt: 'asc' } },
@@ -70,7 +71,10 @@ export default async function SalesDetailPage({ params }) {
 
   if (!doc || doc.deletedAt) notFound();
   // QR หน้ารับประกันบนเอกสาร A4 — เฉพาะบิลขายที่ออกแล้ว (ใบเสนอราคา/ร่าง/ยกเลิกได้ null)
-  const warranty = await warrantyQr(doc).catch(() => null);
+  // QR บน A4 เฉพาะบิลที่แนบรูปใบรับประกันแล้ว (แผงแนบรูปด้านล่างยังเห็นลิงก์เสมอ)
+  const warranty = await warrantyQr(doc, { onlyWithPhotos: true }).catch(() => null);
+  // หน้าตาที่พิมพ์ให้ลูกค้า — ใบเสร็จเงินสดอาจไม่มีหัวบริษัท (ตั้งที่หน้าข้อมูลบริษัท)
+  const printDoc = serialise(presentForPrint({ ...doc, issuer: doc.issuerSnapshot }, doc.company));
   // เห็นใบของบริษัทอื่นได้เมื่อสิทธิ์ "ดูเอกสารขาย" มีขอบเขตทุกบริษัท
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
 
@@ -204,7 +208,7 @@ export default async function SalesDetailPage({ params }) {
               <ExternalLink size={15} /> เปิดหน้าพิมพ์
             </Link>
             <SaveJpgButton
-              doc={serialise({ ...doc, issuer: doc.issuerSnapshot })}
+              doc={printDoc}
               typeLabel={meta?.labelTh ?? 'เอกสาร'}
               /* ใบใหญ่ที่ผู้บริหารยังไม่เซ็น ออกไฟล์ไม่ได้ — ไฟล์ JPG คือช่องทางที่
                  เอกสารถึงมือลูกค้าจริง การกันแต่ลิงก์กับปุ่มยืนยันจึงยังไม่พอ */
@@ -385,7 +389,7 @@ export default async function SalesDetailPage({ params }) {
       {/* ---- ตัวเอกสาร ---- */}
       <div className="doc-stage mt-5 rounded-xl">
         <DocumentView
-          doc={serialise({ ...doc, issuer: doc.issuerSnapshot })}
+          doc={printDoc}
           warranty={warranty}
           signature={
             doc.acceptedSignature

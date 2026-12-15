@@ -20,14 +20,14 @@ import { ok, badRequest, notFound, forbidden, readJson, routeError } from '@/lib
 const TEXT_FIELDS = [
   'name', 'nameEn', 'code', 'legalName', 'taxId', 'branchName', 'branchCode',
   'addressLine', 'subDistrict', 'district', 'province', 'postalCode',
-  'phone', 'email', 'website', 'authorizedSigner', 'signerPosition',
+  'phone', 'email', 'website', 'lineOfficialId', 'authorizedSigner', 'signerPosition',
   'quotationPrefix', 'invoicePrefix', 'receiptPrefix', 'taxInvoicePrefix', 'creditNotePrefix',
   'quotationTerms', 'paymentNote', 'bankName', 'bankAccountName', 'bankAccountNo',
   'colorHex', 'logoKey', 'signatureKey',
 ];
 
 const BOOL_FIELDS = [
-  'vatRegistered', 'priceIncludesVat', 'receiptChargesVat', 'numberUsesBuddhistYear', 'socialSecurityEnabled',
+  'vatRegistered', 'priceIncludesVat', 'receiptChargesVat', 'cashReceiptPlain', 'numberUsesBuddhistYear', 'socialSecurityEnabled',
   'lateCheckEnabled', 'geofenceStrict',
 ];
 

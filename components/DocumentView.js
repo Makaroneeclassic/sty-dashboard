@@ -42,6 +42,16 @@ export default function DocumentView({ doc, signature, warranty = null }) {
     <article className="doc-sheet">
       {/* ---------- หัวเอกสาร ---------- */}
       <header className="doc-head">
+        {/* ใบเสร็จเงินสดแบบไม่มีหัวบริษัท (lib/pos.js presentForPrint) — เหลือแค่ช่องทางติดต่อ */}
+        {issuer.plain ? (
+        <div className="doc-issuer">
+          <p>
+            {issuer.phone ? <>โทร. {issuer.phone}</> : null}
+            {issuer.phone && issuer.lineOa ? ' · ' : null}
+            {issuer.lineOa ? <>LINE {issuer.lineOa}</> : null}
+          </p>
+        </div>
+        ) : (
         <div className="doc-issuer">
           <h1>{issuer.name ?? '-'}</h1>
           {issuer.nameEn ? <p className="doc-issuer-en">{issuer.nameEn}</p> : null}
@@ -49,6 +59,7 @@ export default function DocumentView({ doc, signature, warranty = null }) {
           <p>
             {issuer.phone ? <>โทร. {issuer.phone}</> : null}
             {issuer.email ? <> · {issuer.email}</> : null}
+            {issuer.lineOa ? <> · LINE {issuer.lineOa}</> : null}
           </p>
           {issuer.taxId ? (
             <p>
@@ -57,6 +68,7 @@ export default function DocumentView({ doc, signature, warranty = null }) {
             </p>
           ) : null}
         </div>
+        )}
 
         <div className="doc-title">
           <h2>{meta.labelTh}</h2>

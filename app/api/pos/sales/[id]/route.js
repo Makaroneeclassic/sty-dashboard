@@ -4,6 +4,7 @@
 
 import { prisma } from '@/lib/db';
 import { warrantyQr } from '@/lib/warranty';
+import { printCompanyOf } from '@/lib/pos';
 import { authorize } from '@/lib/session';
 import { ok, notFound, routeError, isUuid } from '@/lib/json';
 
@@ -21,8 +22,10 @@ export async function GET(request, { params }) {
       },
     });
     if (!doc) return notFound('ไม่พบบิลนี้');
-    // QR หน้ารับประกันสำหรับพิมพ์บนสลิปซ้ำ — บิลที่ไม่มีหน้ารับประกัน (ใบลดหนี้) ได้ null
-    return ok({ doc: { ...doc, warrantyQrSvg: (await warrantyQr(doc))?.svg ?? null } });
+    const company = await prisma.company.findUnique({ where: { id: doc.companyId }, select: { cashReceiptPlain: true, lineOfficialId: true } });
+    // QR หน้ารับประกัน — เฉพาะบิลที่แนบรูปใบรับประกันแล้ว (ใบลดหนี้/บิลไม่มีประกันได้ null)
+    const warrantyQrSvg = (await warrantyQr(doc, { onlyWithPhotos: true }))?.svg ?? null;
+    return ok({ doc: { ...doc, warrantyQrSvg, printCompany: printCompanyOf(company) } });
   } catch (err) {
     return routeError('[api/pos/sales/:id GET]', err);
   }

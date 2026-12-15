@@ -208,6 +208,11 @@ model Company {
   /// ใบเสร็จ/ใบแจ้งหนี้ที่ไม่ได้ออกใบกำกับภาษี (บิลหน้าร้านทั่วไป) คิด VAT รวมในราคาหรือไม่
   /// true = ถอด VAT ออกมาเป็นภาษีขาย · false = ไม่คิด VAT (แบบที่ร้าน STY ใช้ใน ProMaxx เดิม)
   receiptChargesVat Boolean  @default(true)
+  /// ใบเสร็จเงินสดจาก POS ไม่พิมพ์หัวบริษัท (ชื่อ ที่อยู่ เลขภาษี) — หัวบิลเป็นคำว่า "ใบเสร็จรับเงิน" ตัวใหญ่
+  /// มีผลตอนพิมพ์เท่านั้น ข้อมูลในบิลยังผูกกับบริษัทเหมือนเดิม · ใบกำกับภาษี/ขายเชื่อไม่เกี่ยว
+  cashReceiptPlain  Boolean  @default(false)
+  /// LINE Official Account เช่น @sty99 — พิมพ์บนสลิปหน้าร้าน
+  lineOfficialId    String?  @db.VarChar(50)
   withholdingRate  Decimal? @db.Decimal(5, 2) // หัก ณ ที่จ่ายเริ่มต้น เช่น 3.00
 
   // ---- เงินทดรองจ่าย ----

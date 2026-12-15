@@ -28,7 +28,7 @@ import { prisma } from '@/lib/db';
 import { warrantyQr } from '@/lib/warranty';
 import { authorize } from '@/lib/session';
 import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2 } from '@/lib/tax';
-import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing } from '@/lib/pos';
+import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing, printCompanyOf } from '@/lib/pos';
 import { PRODUCT_TYPE } from '@/lib/shop';
 import { postStock } from '@/lib/stock-ledger';
 import { writeAudit } from '@/lib/audit';
@@ -297,9 +297,9 @@ export async function POST(request) {
       request,
     });
 
-    // QR หน้ารับประกัน — พิมพ์บนสลิปให้ลูกค้าสแกนกลับมาดูใบรับประกัน/แจ้งเคลม
-    const warrantyQrSvg = (await warrantyQr(doc).catch(() => null))?.svg ?? null;
-    return created({ doc: { ...doc, warrantyQrSvg }, received, change, depositApplied: deposit, due });
+    // QR หน้ารับประกัน — ขึ้นเมื่อแนบรูปใบรับประกันแล้ว (บิลเพิ่งออกยังไม่มี → แนบแล้วกด "พิมพ์สลิป" อีกครั้ง)
+    const warrantyQrSvg = (await warrantyQr(doc, { onlyWithPhotos: true }).catch(() => null))?.svg ?? null;
+    return created({ doc: { ...doc, warrantyQrSvg, printCompany: printCompanyOf(company) }, received, change, depositApplied: deposit, due });
   } catch (err) {
     if (err?.userMessage) return badRequest(err.userMessage);
     return routeError('[api/pos/sales POST]', err);
