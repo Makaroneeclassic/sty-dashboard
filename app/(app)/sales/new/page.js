@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { SALES_FORM_DOC_TYPES, POS_ONLY_MESSAGE } from '@/lib/pos';
 import { SALES_DOC_TYPES } from '@/lib/tax';
 import SalesForm from './SalesForm';
+import { listBankAccounts } from '@/lib/company-banks';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'สร้างเอกสารขาย' };
@@ -70,7 +71,7 @@ export default async function NewSalesDocPage({ searchParams }) {
         description="เลือกบริษัทที่ออกเอกสาร ระบบจะเติมหัวบริษัท เลขผู้เสียภาษี ที่อยู่ เงื่อนไข และการตั้งค่า VAT ให้อัตโนมัติ"
       />
       <SalesForm
-        companies={serialise(companies)}
+        companies={serialise(await withBankAccounts(companies))}
         defaultCompanyId={defaultCompanyId}
         defaultType={askedType}
         prefill={prefill ? serialise(prefill) : null}
@@ -120,4 +121,14 @@ async function filmPrefill(estimateId, companies) {
     ],
     extra: { filmEstimateId: est.id, salesAgentId: est.salesAgentId },
   };
+}
+
+/** แนบบัญชีรับโอนที่ใช้งานอยู่ของแต่ละบริษัท — ให้ฟอร์มเลือกได้ว่าใบนี้ให้โอนเข้าบัญชีไหน */
+async function withBankAccounts(companies) {
+  return Promise.all(
+    companies.map(async (c) => ({
+      ...c,
+      bankAccounts: (await listBankAccounts(c.id)).filter((a) => a.isActive),
+    }))
+  );
 }

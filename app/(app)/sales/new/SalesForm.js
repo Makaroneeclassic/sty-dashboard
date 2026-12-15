@@ -96,6 +96,19 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
     initialDoc?.companyId ?? companies.find((c) => c.id === defaultCompanyId)?.id ?? companies[0]?.id ?? ''
   );
   const company = companies.find((c) => c.id === companyId);
+  /**
+   * บัญชีรับโอนบนใบนี้ — '' = บัญชีหลักของบริษัท · 'none' = ไม่แสดงบัญชี · id = บัญชีที่เลือก
+   * ใบเดิมที่ยังไม่เคยเลือก จับคู่จากเลขบัญชีที่พิมพ์อยู่บนใบ
+   */
+  const bankAccounts = company?.bankAccounts ?? [];
+  const [bankAccountId, setBankAccountId] = useState(() => {
+    const snap = initialDoc?.issuerSnapshot;
+    if (!snap) return '';
+    const list = companies.find((c) => c.id === initialDoc.companyId)?.bankAccounts ?? [];
+    if (snap.bankAccountId === 'none') return 'none';
+    const match = list.find((a) => a.id === snap.bankAccountId) ?? list.find((a) => a.accountNo === snap.bankAccountNo);
+    return match && !match.isDefault ? match.id : '';
+  });
 
   const [docType, setDocType] = useState(initialDoc?.docType ?? defaultType);
   const [busy, setBusy] = useState(false);
@@ -237,8 +250,15 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
         items: filled,
         withholdingRate: form.withholdingRate === '' ? null : Number(form.withholdingRate),
         ...depositInput(form),
+        // ไม่เลือก = บัญชีหลัก (ใบใหม่) / คงบัญชีเดิม (ใบที่แก้)
+        bankAccountId: bankAccountId || undefined,
       };
       delete payload.depositMode;
+      if (editing && bankAccountId === '' && initialDoc?.issuerSnapshot?.bankAccountId) {
+        // เคยเลือกบัญชีอื่นไว้ แล้วเปลี่ยนกลับเป็นบัญชีหลัก
+        const def = bankAccounts.find((a) => a.isDefault);
+        if (def) payload.bankAccountId = def.id;
+      }
       const res = editing
         ? await fetch(`/api/sales/${initialDoc.id}`, {
             method: 'PATCH',
@@ -292,7 +312,10 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                   id="sd-company"
                   className="select"
                   value={companyId}
-                  onChange={(e) => setCompanyId(e.target.value)}
+                  onChange={(e) => {
+                    setCompanyId(e.target.value);
+                    setBankAccountId(''); // บัญชีเป็นของบริษัท — เปลี่ยนบริษัทแล้วกลับไปใช้บัญชีหลักของบริษัทใหม่
+                  }}
                   disabled={editing}
                 >
                   {companies.map((c) => (
@@ -699,6 +722,32 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
         {/* ---- ข้อความ ---- */}
         <section className="card">
           <div className="card-body grid gap-4 sm:grid-cols-2">
+            {bankAccounts.length ? (
+              <div className="field sm:col-span-2">
+                <label className="label" htmlFor="sd-bank">
+                  บัญชีรับโอน (พิมพ์บนเอกสาร &ldquo;ชำระเงินโดยโอนเข้าบัญชี&rdquo;)
+                </label>
+                <select id="sd-bank" className="select" value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)}>
+                  {bankAccounts.map((a) =>
+                    a.isDefault ? (
+                      <option key={a.id} value="">
+                        ⭐ {a.bankName} {a.accountNo} · {a.accountName}
+                        {a.label ? ` (${a.label})` : ''} — บัญชีหลัก
+                      </option>
+                    ) : null
+                  )}
+                  {bankAccounts
+                    .filter((a) => !a.isDefault)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.bankName} {a.accountNo} · {a.accountName}
+                        {a.label ? ` (${a.label})` : ''}
+                      </option>
+                    ))}
+                  <option value="none">ไม่แสดงบัญชีบนเอกสาร</option>
+                </select>
+              </div>
+            ) : null}
             <div className="field">
               <label className="label" htmlFor="sd-notes">
                 หมายเหตุถึงลูกค้า

@@ -8,6 +8,7 @@ import { serialise, isUuid } from '@/lib/json';
 import { PageHeader } from '@/components/ui';
 import { editability } from '@/lib/sales-edit';
 import SalesForm from '../../new/SalesForm';
+import { listBankAccounts } from '@/lib/company-banks';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'แก้ไขเอกสารขาย' };
@@ -84,12 +85,22 @@ export default async function EditSalesDocPage({ params }) {
         }
       />
       <SalesForm
-        companies={serialise(companies)}
+        companies={serialise(await withBankAccounts(companies))}
         defaultCompanyId={doc.companyId}
         defaultType={doc.docType}
         initialDoc={serialise(doc)}
         needsReason={gate.needsReason}
       />
     </div>
+  );
+}
+
+/** แนบบัญชีรับโอนที่ใช้งานอยู่ของแต่ละบริษัท — ให้ฟอร์มเลือกได้ว่าใบนี้ให้โอนเข้าบัญชีไหน */
+async function withBankAccounts(companies) {
+  return Promise.all(
+    companies.map(async (c) => ({
+      ...c,
+      bankAccounts: (await listBankAccounts(c.id)).filter((a) => a.isActive),
+    }))
   );
 }

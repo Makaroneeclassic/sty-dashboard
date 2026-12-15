@@ -202,9 +202,9 @@ model Company {
   signerPosition   String? @db.VarChar(100)
 
   // ---- ภาษี — ตั้งได้ว่าบริษัทนี้มี VAT หรือไม่ ----
-  vatRegistered    Boolean  @default(false) // จดทะเบียนภาษีมูลค่าเพิ่มหรือไม่
-  vatRate          Decimal  @default(7) @db.Decimal(5, 2)
-  priceIncludesVat Boolean  @default(false) // ราคาที่กรอกรวม VAT แล้วหรือยัง
+  vatRegistered     Boolean  @default(false) // จดทะเบียนภาษีมูลค่าเพิ่มหรือไม่
+  vatRate           Decimal  @default(7) @db.Decimal(5, 2)
+  priceIncludesVat  Boolean  @default(false) // ราคาที่กรอกรวม VAT แล้วหรือยัง
   /// ใบเสร็จ/ใบแจ้งหนี้ที่ไม่ได้ออกใบกำกับภาษี (บิลหน้าร้านทั่วไป) คิด VAT รวมในราคาหรือไม่
   /// true = ถอด VAT ออกมาเป็นภาษีขาย · false = ไม่คิด VAT (แบบที่ร้าน STY ใช้ใน ProMaxx เดิม)
   receiptChargesVat Boolean  @default(true)
@@ -213,7 +213,7 @@ model Company {
   cashReceiptPlain  Boolean  @default(false)
   /// LINE Official Account เช่น @sty99 — พิมพ์บนสลิปหน้าร้าน
   lineOfficialId    String?  @db.VarChar(50)
-  withholdingRate  Decimal? @db.Decimal(5, 2) // หัก ณ ที่จ่ายเริ่มต้น เช่น 3.00
+  withholdingRate   Decimal? @db.Decimal(5, 2) // หัก ณ ที่จ่ายเริ่มต้น เช่น 3.00
 
   // ---- เงินทดรองจ่าย ----
   /// พนักงานต้องเคลียร์บิลภายในกี่วันหลังได้รับเงิน — ใช้ตั้งกำหนดและส่งการเตือน
@@ -388,7 +388,34 @@ model Company {
   ctrRecurringTemplates CtrRecurringOrderTemplate[]
   ctrSettings           CtrSetting[]
 
+  /// บัญชีรับโอนหลายบัญชี — เลือกได้ทีละเอกสาร (lib/company-banks.js)
+  bankAccounts CompanyBankAccount[]
+
   @@map("companies")
+}
+
+/// บัญชีธนาคารรับโอนของบริษัท — ตอนทำเอกสารเลือกได้ว่าให้ลูกค้าโอนเข้าบัญชีไหน
+/// บัญชีหลัก (isDefault) ถูกคัดลอกไปที่ Company.bankName/bankAccountName/bankAccountNo ด้วย
+/// เพื่อให้ทุกที่ที่ใช้หัวบริษัทแบบเดิม (POS · แปลงเอกสาร) ได้บัญชีหลักเสมอ
+model CompanyBankAccount {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  bankName    String   @db.VarChar(100)
+  accountName String   @db.VarChar(150)
+  accountNo   String   @db.VarChar(50)
+  branch      String?  @db.VarChar(100)
+  /// ป้ายสั้น ๆ ให้คนเลือกรู้ว่าใช้กับอะไร เช่น "บัญชีหน้าร้าน" "บัญชีงานโครงการ"
+  label       String?  @db.VarChar(100)
+  isDefault   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("company_bank_accounts")
 }
 
 model Department {
@@ -2406,10 +2433,10 @@ model PurchaseDocument {
   createdAt           DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
 
-  company  Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  supplier Partner?               @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  items    PurchaseDocumentItem[]
-  payments PurchasePayment[]
+  company     Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier    Partner?               @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  items       PurchaseDocumentItem[]
+  payments    PurchasePayment[]
   /// รูป/ไฟล์บิลตัวจริงที่มากับสินค้า (ใบส่งของ · ใบกำกับภาษีซื้อ)
   attachments PurchaseAttachment[]
 

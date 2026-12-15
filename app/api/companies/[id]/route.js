@@ -22,7 +22,9 @@ const TEXT_FIELDS = [
   'addressLine', 'subDistrict', 'district', 'province', 'postalCode',
   'phone', 'email', 'website', 'lineOfficialId', 'authorizedSigner', 'signerPosition',
   'quotationPrefix', 'invoicePrefix', 'receiptPrefix', 'taxInvoicePrefix', 'creditNotePrefix',
-  'quotationTerms', 'paymentNote', 'bankName', 'bankAccountName', 'bankAccountNo',
+  // bankName/bankAccountName/bankAccountNo ไม่อยู่ในนี้แล้ว — จัดการที่ /api/companies/:id/bank-accounts
+  // (บัญชีหลักคัดลอกมาที่นี่เอง) ฟอร์มที่ส่งค่าเก่ากลับมาจะได้ไม่ทับบัญชีหลักที่เพิ่งเปลี่ยน
+  'quotationTerms', 'paymentNote',
   'colorHex', 'logoKey', 'signatureKey',
 ];
 
@@ -78,7 +80,31 @@ async function refreshDocuments({ session, company, preview, request }) {
   }
 
   const snapshot = buildIssuerSnapshot(company);
+  /**
+   * เอกสารที่เลือกบัญชีรับโอนเองไว้ (lib/company-banks.js) — จำบัญชีนั้นไว้ก่อน แล้วใส่กลับหลังอัปเดตหัว
+   * ไม่งั้นการอัปเดตหัวบริษัทจะเปลี่ยนบัญชีบนทุกใบกลับเป็นบัญชีหลัก
+   */
+  const chosen = await prisma.$queryRaw`
+    SELECT id, "issuerSnapshot" AS snap FROM sales_documents
+    WHERE "companyId" = ${company.id}::uuid AND "deletedAt" IS NULL AND status <> 'cancelled'
+      AND jsonb_exists("issuerSnapshot", 'bankAccountId')`;
   const updated = await prisma.salesDocument.updateMany({ where, data: { issuerSnapshot: snapshot } });
+  for (const row of chosen) {
+    const s = row.snap ?? {};
+    await prisma.salesDocument.update({
+      where: { id: row.id },
+      data: {
+        issuerSnapshot: {
+          ...snapshot,
+          bankAccountId: s.bankAccountId,
+          bankName: s.bankName ?? null,
+          bankAccountName: s.bankAccountName ?? null,
+          bankAccountNo: s.bankAccountNo ?? null,
+          bankBranch: s.bankBranch ?? null,
+        },
+      },
+    });
+  }
 
   await writeAudit({
     session,

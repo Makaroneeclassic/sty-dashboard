@@ -7,6 +7,7 @@ import { Building2, LoaderCircle, MapPin, Percent, RefreshCw, Save, Timer, Users
 import { composeAddress, previewDocNumber } from '@/lib/tax';
 import { photoUrl } from '@/lib/photos';
 import PhotoUpload from '@/components/PhotoUpload';
+import BankAccountsCard from '@/components/BankAccountsCard';
 import { legalSsoMax } from '@/lib/payroll';
 
 /**
@@ -379,10 +380,7 @@ export default function CompanyProfileForm({ companies, selectedId, activeTab, o
               <h3 className="card-title">บัญชีรับเงิน + เงื่อนไขมาตรฐาน</h3>
             </div>
             <div className="card-body grid gap-4 sm:grid-cols-2">
-              <Field label="ธนาคาร" id="c-bank" value={form.bankName} onChange={set('bankName')} />
-              <Field label="ชื่อบัญชี" id="c-bankname" value={form.bankAccountName} onChange={set('bankAccountName')} />
-              <Field label="เลขที่บัญชี" id="c-bankno" value={form.bankAccountNo} onChange={set('bankAccountNo')} />
-              <div />
+              <BankAccountsCard companyId={companyId} />
               <Field
                 label="เงื่อนไขมาตรฐานในใบเสนอราคา"
                 id="c-terms"

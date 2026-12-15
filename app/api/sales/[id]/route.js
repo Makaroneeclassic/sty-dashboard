@@ -33,6 +33,7 @@ import { quotationAcceptedFlex } from '@/lib/flex';
 import { writeAudit } from '@/lib/audit';
 import { ok, badRequest, notFound, forbidden, readJson, routeError } from '@/lib/json';
 import { validItemIds } from '@/lib/product-lookup';
+import { resolveBankChoice } from '@/lib/company-banks';
 
 const SHARE_TTL_DAYS = 60;
 
@@ -135,6 +136,9 @@ export async function PATCH(request, { params }) {
 
         // รายการที่ผูกกับสินค้า (ใบเสนอราคาที่จะเปิดบิลต่อใน POS) — ตรวจว่าเป็นสินค้าของบริษัทนี้
         const okItemIds = await validItemIds(doc.companyId, body.items);
+        // เปลี่ยนบัญชีรับโอนของใบนี้ — แก้เฉพาะช่องบัญชีใน snapshot หัวบริษัทส่วนอื่นคงเดิม
+        const bank = await resolveBankChoice(doc.companyId, body.bankAccountId);
+        if (bank?.error) return badRequest(bank.error);
         const updated = await prisma.$transaction(async (tx) => {
           await tx.salesDocumentItem.deleteMany({ where: { documentId: id } });
           return tx.salesDocument.update({
@@ -172,6 +176,7 @@ export async function PATCH(request, { params }) {
                 : {}),
 
               businessLine: line,
+              ...(bank ? { issuerSnapshot: { ...(doc.issuerSnapshot ?? {}), ...bank } } : {}),
               notes: body.notes?.trim() || null,
               internalNotes: body.internalNotes?.trim() || null,
               terms: body.terms?.trim() || null,

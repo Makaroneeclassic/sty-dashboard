@@ -169,7 +169,8 @@ export default function DocumentView({ doc, signature, warranty = null }) {
             <>
               <p className="doc-label doc-mt">ชำระเงินโดยโอนเข้าบัญชี</p>
               <p className="doc-note">
-                {issuer.bankName} · {issuer.bankAccountName}
+                {issuer.bankName}
+                {issuer.bankBranch ? ` สาขา ${issuer.bankBranch}` : ''} · {issuer.bankAccountName}
                 <br />
                 เลขที่บัญชี <span className="tnum">{issuer.bankAccountNo}</span>
               </p>

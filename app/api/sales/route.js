@@ -29,6 +29,7 @@ import { writeAudit } from '@/lib/audit';
 import { ok, created, badRequest, forbidden, readJson, serverError } from '@/lib/json';
 import { SALES_FORM_DOC_TYPES, POS_ONLY_MESSAGE } from '@/lib/pos';
 import { validItemIds } from '@/lib/product-lookup';
+import { resolveBankChoice } from '@/lib/company-banks';
 
 export async function GET(request) {
   const { session, response } = await authorize(request, 'sales.view');
@@ -158,6 +159,9 @@ export async function POST(request) {
 
     // รายการที่ผูกกับสินค้า (ใบเสนอราคาที่จะเปิดบิลต่อใน POS) — ตรวจว่าเป็นสินค้าของบริษัทนี้
     const okItemIds = await validItemIds(company.id, body.items);
+    // บัญชีรับโอนที่เลือกบนใบนี้ (ไม่เลือก = บัญชีหลักของบริษัท)
+    const bank = await resolveBankChoice(company.id, body.bankAccountId);
+    if (bank?.error) return badRequest(bank.error);
     const document = await prisma.$transaction(async (tx) => {
       const docNumber = await nextDocNumber(tx, { company, docType, issueDate });
 
@@ -170,7 +174,7 @@ export async function POST(request) {
           issueDate,
           dueDate: body.dueDate ? new Date(`${body.dueDate}T00:00:00.000Z`) : null,
           validUntil: body.validUntil ? new Date(`${body.validUntil}T00:00:00.000Z`) : null,
-          issuerSnapshot: buildIssuerSnapshot(company),
+          issuerSnapshot: { ...buildIssuerSnapshot(company), ...(bank ?? {}) },
 
           customerName: body.customerName.trim(),
           customerTaxId: body.customerTaxId?.trim() || null,
