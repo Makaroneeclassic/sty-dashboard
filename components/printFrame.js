@@ -13,17 +13,31 @@ export function printHtml({ title = 'print', css = '', body = '' }) {
   Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0' });
   document.body.appendChild(frame);
 
-  const cleanup = () => setTimeout(() => frame.remove(), 1000);
+  /**
+   * ลบ iframe หลังพิมพ์เสร็จจริงเท่านั้น
+   *
+   * เดิมลบหลัง print() 1 วินาที — บางเบราว์เซอร์/ไดรเวอร์ print() คืนค่าทันทีแล้วค่อยส่งงานทีหลัง
+   * เอกสารถูกลบก่อนส่งถึงเครื่องพิมพ์ เครื่องสลิปได้งานเปล่า (กระดาษดีดออกนิดเดียวแล้วหยุด)
+   * ตอนนี้รอ afterprint และเผื่อไว้ 2 นาทีสำหรับเบราว์เซอร์ที่ไม่ส่ง afterprint
+   */
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    setTimeout(() => frame.remove(), 3000);
+  };
   frame.onload = () => {
     const win = frame.contentWindow;
-    // รอฟอนต์ก่อนพิมพ์ — ไม่งั้นตัวหนังสือไทยอาจออกมาเป็นฟอนต์สำรอง
+    // รอฟอนต์ + ให้เบราว์เซอร์วาดหน้าเสร็จก่อนสั่งพิมพ์ — สั่งเร็วเกินบางเครื่องได้หน้าว่าง
     const ready = win.document.fonts?.ready ?? Promise.resolve();
-    ready.then(() => {
-      win.focus();
-      win.addEventListener('afterprint', cleanup, { once: true });
-      win.print();
-      cleanup();
-    });
+    ready
+      .then(() => new Promise((r) => setTimeout(r, 250)))
+      .then(() => {
+        win.focus();
+        win.addEventListener('afterprint', cleanup, { once: true });
+        win.print();
+        setTimeout(cleanup, 120_000);
+      });
   };
   frame.srcdoc = `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-family:"Sarabun","Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif}${css}</style>
