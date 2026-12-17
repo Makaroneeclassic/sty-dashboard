@@ -44,37 +44,6 @@ export function printHtml({ title = 'print', css = '', body = '' }) {
 </head><body>${body}</body></html>`;
 }
 
-/**
- * พิมพ์หน้าในระบบ (เช่น เอกสาร A4 /sales/:id/print) ผ่าน iframe ซ่อน — ไม่เปิดแท็บใหม่
- * ใช้ได้แม้สั่งหลังรอ API (เปิดแท็บใหม่หลัง await จะโดนบล็อกป๊อปอัป)
- */
-export function printUrl(url) {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  // ต้องมีขนาดจริง ไม่งั้นบางเบราว์เซอร์จัดหน้าเอกสาร A4 ผิด — ซ่อนไว้นอกจอแทน
-  Object.assign(frame.style, { position: 'fixed', left: '-10000px', top: '0', width: '1024px', height: '1400px', border: '0' });
-  let removed = false;
-  const cleanup = () => {
-    if (removed) return;
-    removed = true;
-    setTimeout(() => frame.remove(), 3000);
-  };
-  frame.onload = () => {
-    const win = frame.contentWindow;
-    const ready = win.document.fonts?.ready ?? Promise.resolve();
-    ready
-      .then(() => new Promise((r) => setTimeout(r, 600)))
-      .then(() => {
-        win.focus();
-        win.addEventListener('afterprint', cleanup, { once: true });
-        win.print();
-        setTimeout(cleanup, 120_000);
-      });
-  };
-  frame.src = url;
-  document.body.appendChild(frame);
-}
-
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }

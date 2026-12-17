@@ -19,23 +19,7 @@
 import { printHtml } from './printFrame';
 
 const KEY = 'sty.slipPrinter.v1';
-/**
- * slipTypes — ชนิดบิลที่พิมพ์เป็นสลิป 80 มม. ที่เหลือพิมพ์เป็นเอกสาร A4 (หน้าต่าง Print ปกติ)
- * ค่าเริ่มต้น: ใบเสร็จเงินสดอย่างเดียว (ตามที่ร้านใช้ — เครื่องสลิปไว้ออกบิลเงินสด)
- */
-export const SLIP_DOC_TYPES = {
-  receipt: 'ใบเสร็จ (เงินสด)',
-  receipt_tax_invoice: 'ใบกำกับภาษี (เงินสด)',
-  invoice: 'ขายเชื่อ',
-  tax_invoice: 'ขายเชื่อ + ใบกำกับภาษี',
-  credit_note: 'ใบลดหนี้ (รับคืน)',
-};
-export const SLIP_DEFAULTS = { mode: 'browser', printer: '', cut: true, drawer: false, widthDots: 576, slipTypes: ['receipt'] };
-
-/** บิลชนิดนี้พิมพ์เป็นสลิปไหม (ไม่ใช่ → A4) */
-export function usesSlip(docType, settings = getSlipSettings()) {
-  return (settings.slipTypes ?? SLIP_DEFAULTS.slipTypes).includes(docType);
-}
+export const SLIP_DEFAULTS = { mode: 'browser', printer: '', cut: true, drawer: false, widthDots: 576 };
 
 export function getSlipSettings() {
   if (typeof window === 'undefined') return SLIP_DEFAULTS;

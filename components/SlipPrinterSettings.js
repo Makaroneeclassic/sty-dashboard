@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { LoaderCircle, Printer, RefreshCw, Settings2, X } from 'lucide-react';
 import { RECEIPT_CSS } from '@/lib/pos';
-import { SLIP_DOC_TYPES, getSlipSettings, listPrinters, printSlipDirect, saveSlipSettings } from './slipPrinter';
+import { getSlipSettings, listPrinters, printSlipDirect, saveSlipSettings } from './slipPrinter';
 
 const testBody = () => `<div style="text-align:center"><div style="font-size:20px;font-weight:700">ทดสอบพิมพ์สลิป</div>
 <div>พิมพ์ตรงผ่าน QZ Tray</div><div>ภาษาไทย ก ข ค ง ๑๒๓ — ABC 123</div>
@@ -83,24 +83,6 @@ function Dialog({ onClose }) {
           </button>
         </div>
         <div className="p-5 space-y-4 text-sm">
-          <div className="space-y-1.5">
-            <span className="label">พิมพ์เป็นสลิป 80 มม. เฉพาะบิลชนิด</span>
-            {Object.entries(SLIP_DOC_TYPES).map(([key, label]) => (
-              <label key={key} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={s.slipTypes.includes(key)}
-                  onChange={(e) =>
-                    set({ slipTypes: e.target.checked ? [...s.slipTypes, key] : s.slipTypes.filter((t) => t !== key) })
-                  }
-                />
-                {label}
-              </label>
-            ))}
-            <p className="text-xs text-[var(--color-ink-muted)]">ชนิดที่ไม่ได้ติ๊ก พิมพ์เป็นเอกสาร A4 ผ่านหน้าต่าง Print (เลือกเครื่อง A4)</p>
-          </div>
-
-          <span className="label block pt-1">วิธีส่งสลิปไปเครื่องพิมพ์</span>
           <label className="flex items-start gap-2">
             <input type="radio" className="mt-1" checked={s.mode === 'browser'} onChange={() => set({ mode: 'browser' })} />
             <span>
