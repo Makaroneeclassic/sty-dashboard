@@ -11,7 +11,8 @@ import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupIn
 import WarrantyPanel from '@/components/WarrantyPanel';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import CameraScanButton from '@/components/CameraScanButton';
-import { printSlip } from '@/components/slipPrinter';
+import { printSlip, usesSlip } from '@/components/slipPrinter';
+import { printUrl } from '@/components/printFrame';
 import SlipPrinterSettings from '@/components/SlipPrinterSettings';
 import { apiJson } from '@/components/ShopKit';
 import { summariseDocument } from '@/lib/tax';
@@ -231,7 +232,9 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
     }
   }
 
+  /** บิลชนิดที่ตั้งให้ใช้สลิป (ค่าเริ่มต้น: ใบเสร็จเงินสด) → สลิป 80 มม. · ที่เหลือ → เอกสาร A4 */
   function printReceipt(doc, extra = {}) {
+    if (!usesSlip(doc.docType)) return printUrl(`/sales/${doc.id}/print`);
     const onError = (err) => toast.error(`พิมพ์สลิปไม่สำเร็จ: ${err.message}`);
     printSlip({ title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName, ...extra }) }, { onError });
   }
@@ -252,6 +255,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
   async function reprint(id) {
     try {
       const { doc } = await apiJson(await fetch(`/api/pos/sales/${id}`));
+      if (!usesSlip(doc.docType)) return printUrl(`/sales/${doc.id}/print`);
       printSlip(
         { title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName: doc.createdBy?.fullName, reprint: true }) },
         { onError: (err) => toast.error(`พิมพ์สลิปไม่สำเร็จ: ${err.message}`) }
@@ -634,7 +638,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             ) : null}
             <div className="flex gap-2 justify-center pt-2">
               <button type="button" className="btn btn-secondary" onClick={() => printLatest(result.doc, { received: result.received, change: result.change, deposit: result.depositApplied })}>
-                <Printer size={16} /> พิมพ์สลิป
+                <Printer size={16} /> {usesSlip(result.doc.docType) ? 'พิมพ์สลิป' : 'พิมพ์ A4'}
               </button>
               <a href={`/sales/${result.doc.id}/print`} target="_blank" rel="noreferrer" className="btn btn-secondary" title="พิมพ์เอกสาร A4 สำหรับลูกค้าบริษัท">
                 <FileText size={16} /> A4
