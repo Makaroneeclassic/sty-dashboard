@@ -11,7 +11,8 @@ import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupIn
 import WarrantyPanel from '@/components/WarrantyPanel';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import CameraScanButton from '@/components/CameraScanButton';
-import { printHtml } from '@/components/printFrame';
+import { printSlip } from '@/components/slipPrinter';
+import SlipPrinterSettings from '@/components/SlipPrinterSettings';
 import { apiJson } from '@/components/ShopKit';
 import { summariseDocument } from '@/lib/tax';
 import { POS_BILL_TYPES, PAYMENT_METHODS, RECEIPT_CSS, WALK_IN_NAME, receiptHtml, taxInvoiceMissing } from '@/lib/pos';
@@ -231,7 +232,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
   }
 
   function printReceipt(doc, extra = {}) {
-    printHtml({ title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName, ...extra }) });
+    const onError = (err) => toast.error(`พิมพ์สลิปไม่สำเร็จ: ${err.message}`);
+    printSlip({ title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName, ...extra }) }, { onError });
   }
 
   /**
@@ -250,7 +252,10 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
   async function reprint(id) {
     try {
       const { doc } = await apiJson(await fetch(`/api/pos/sales/${id}`));
-      printHtml({ title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName: doc.createdBy?.fullName, reprint: true }) });
+      printSlip(
+        { title: doc.docNumber, css: RECEIPT_CSS, body: receiptHtml(doc, { cashierName: doc.createdBy?.fullName, reprint: true }) },
+        { onError: (err) => toast.error(`พิมพ์สลิปไม่สำเร็จ: ${err.message}`) }
+      );
     } catch (err) {
       toast.error(err.message);
     }
@@ -348,6 +353,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                 />
                 {/* มือถือ/แท็บเล็ตที่ไม่มีเครื่องยิง — กล้องสแกนต่อเนื่อง ทีละชิ้นเข้าบิล */}
                 <CameraScanButton onDetect={lookup} continuous className="btn btn-secondary h-11 px-3" title="สแกนด้วยกล้อง" />
+                {/* เครื่องพิมพ์สลิปของเครื่องนี้ — หน้าต่าง Print หรือส่งตรงผ่าน QZ Tray */}
+                <SlipPrinterSettings />
               </div>
               <ProductSearch onPick={(sku) => lookup(sku)} />
             </div>
