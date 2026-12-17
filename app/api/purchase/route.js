@@ -6,6 +6,8 @@
 import { prisma } from '@/lib/db';
 import { isCostCenter } from '@/lib/cost-center';
 import { authorize } from '@/lib/session';
+import { can, scopeOf } from '@/lib/rbac';
+import { rolesFor, nextStepFor } from '@/lib/approval';
 import { viewOwnerScope } from '@/lib/company-filter';
 import { summarisePurchase, nextPrNumber, PURCHASE_VAT_MODES, withOwnRequests, PURCHASE_CATEGORIES } from '@/lib/purchase';
 import { writeAudit } from '@/lib/audit';
@@ -79,8 +81,15 @@ export async function POST(request) {
     return badRequest('กรุณาเลือกว่าค่าใช้จ่ายนี้เป็นของธุรกิจไหน หรือเป็นค่าใช้จ่ายทั่วไปของออฟฟิศ');
   }
 
-  if (!session.employeeId) {
-    return badRequest('บัญชีของคุณยังไม่ได้ผูกกับข้อมูลพนักงาน กรุณาติดต่อฝ่ายบุคคล');
+  // ผูกพนักงานหลังล็อกอิน session ยังไม่รู้ — อ่านจากฐานข้อมูลซ้ำก่อนปฏิเสธ
+  const requesterId =
+    session.employeeId ??
+    (await prisma.employee.findFirst({ where: { userId: session.sub }, select: { id: true } }).catch(() => null))?.id ??
+    null;
+  if (!requesterId) {
+    return badRequest(
+      'บัญชีนี้ยังไม่ได้ผูกกับข้อมูลพนักงาน — ไปที่เมนูพนักงาน เปิดประวัติของคุณ (หรือเพิ่มใหม่) แล้วผูกบัญชีเข้าระบบที่แท็บ "บัญชีและสิทธิ์" จากนั้นลองใหม่'
+    );
   }
 
   const submitNow = body.submit !== false;
@@ -126,6 +135,22 @@ export async function POST(request) {
 
     const totals = summarisePurchase({ items, vatRate, vatMode });
 
+    /**
+     * ส่งแล้วอนุมัติทันที — ผู้ที่มีสิทธิ์อนุมัติใบขอซื้อของบริษัทนี้ (เจ้าของ/แอดมิน) ขอซื้อเอง
+     * ไม่ต้องรอใคร ใช้กติกาเดียวกับปุ่ม "อนุมัติ" — ถ้าบริษัทตั้งสายอนุมัติหลายขั้นตามวงเงิน
+     * คนเดียวผ่านได้แค่ขั้นแรก ใบจะรอขั้นถัดไปตามปกติ
+     */
+    let approveNow = null;
+    if (submitNow && body.approveNow === true && can(session, 'purchase.approve')) {
+      const inScope = scopeOf(session, 'purchase.approve') === 'all' || companyId === session.companyId;
+      if (inScope) {
+        const policies = await prisma.approvalPolicy.findMany({ where: { companyId, module: 'purchase', isActive: true } });
+        const roles = rolesFor(policies, Number(totals.totalAmount));
+        const next = nextStepFor({ roles, steps: [], session });
+        if (next.canApprove) approveNow = { roles, next, finishes: roles.length <= 1 };
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const prNumber = await nextPrNumber(tx, {
         companyId,
@@ -137,7 +162,7 @@ export async function POST(request) {
         data: {
           companyId,
           prNumber,
-          requesterId: session.employeeId,
+          requesterId,
           // แผนกเป็นของบริษัทผู้ขอ — ขอในนามบริษัทอื่นไม่ผูกแผนก ไม่งั้นรายงานแยกแผนกของบริษัทนั้นเพี้ยน
           departmentId: companyId === session.companyId ? (session.departmentId ?? null) : null,
           title: body.title.trim(),
@@ -152,8 +177,9 @@ export async function POST(request) {
           vatAmount: totals.vatAmount,
           totalAmount: totals.totalAmount,
           vatMode,
-          status: submitNow ? 'pending' : 'draft',
+          status: approveNow?.finishes ? 'approved' : submitNow ? 'pending' : 'draft',
           submittedAt: submitNow ? new Date() : null,
+          ...(approveNow?.finishes ? { approvedById: session.sub, approvedAt: new Date() } : {}),
           note: body.note?.trim() || null,
           items: {
             create: totals.lines.map((i, index) => ({
@@ -183,6 +209,33 @@ export async function POST(request) {
         },
       });
 
+      if (approveNow) {
+        if (approveNow.roles.length) {
+          await tx.approvalStep.create({
+            data: {
+              companyId,
+              module: 'purchase',
+              documentId: row.id,
+              stepIndex: 0,
+              requiredRole: approveNow.next.role,
+              approvedById: session.sub,
+              note: 'อนุมัติตอนสร้างใบ (ผู้ขอมีสิทธิ์อนุมัติ)',
+            },
+          });
+        }
+        await tx.purchaseRequestEvent.create({
+          data: {
+            requestId: row.id,
+            action: 'approve',
+            fromStatus: 'pending',
+            toStatus: approveNow.finishes ? 'approved' : 'pending',
+            actorId: session.sub,
+            actorName: session.name,
+            reason: approveNow.finishes ? 'อนุมัติทันทีตอนสร้างใบ' : 'อนุมัติขั้นแรกตอนสร้างใบ — รอขั้นถัดไป',
+          },
+        });
+      }
+
       return row;
     });
 
@@ -196,7 +249,7 @@ export async function POST(request) {
       request,
     });
 
-    return created({ request: result });
+    return created({ request: result, approved: result.status === 'approved' });
   } catch (err) {
     console.error('[api/purchase POST]', err);
     return serverError();

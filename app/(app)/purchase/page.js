@@ -102,6 +102,7 @@ export default async function PurchasePage({ searchParams }) {
         companies={serialise(companies)}
         defaultCompanyId={defaultCompanyId}
         costLines={costLines}
+        canApprove={isApprover}
       />
 
       <Card bodyClass="" className="mt-4">

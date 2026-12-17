@@ -31,7 +31,7 @@ const EMPTY_FORM = {
  * ยอดรวมคำนวณด้วย summarisePurchase() ตัวเดียวกับที่ API ใช้ ตัวเลขที่ผู้ขอเห็น
  * ตอนกรอกจึงตรงกับที่ผู้อนุมัติเห็น — ต่างกันแม้บาทเดียวก็ทำให้เกิดคำถาม
  */
-export default function PurchaseCreate({ companies = [], defaultCompanyId, costLines }) {
+export default function PurchaseCreate({ companies = [], defaultCompanyId, costLines, canApprove = false }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,7 +88,7 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
     );
   }
 
-  async function submit(event, asDraft = false) {
+  async function submit(event, asDraft = false, approveNow = false) {
     event.preventDefault();
     const filled = items.filter((i) => i.name.trim());
     if (filled.length === 0) {
@@ -125,14 +125,14 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
       const res = await fetch('/api/purchase', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...form, items: filled, submit: !asDraft }),
+        body: JSON.stringify({ ...form, items: filled, submit: !asDraft, approveNow: !asDraft && approveNow }),
       });
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? 'บันทึกไม่สำเร็จ');
         return;
       }
-      toast.success(asDraft ? 'บันทึกร่างแล้ว' : 'ส่งใบขอซื้อแล้ว รออนุมัติ');
+      toast.success(asDraft ? 'บันทึกร่างแล้ว' : data.approved ? 'บันทึกและอนุมัติแล้ว' : 'ส่งใบขอซื้อแล้ว รออนุมัติ');
       setForm({ ...EMPTY_FORM, companyId: form.companyId });
       setItems([{ ...EMPTY_ITEM }]);
       setOpen(false);
@@ -488,10 +488,17 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
           <button type="button" className="btn btn-secondary" onClick={(e) => submit(e, true)} disabled={busy}>
             บันทึกร่าง
           </button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
+          <button type="submit" className={canApprove ? 'btn btn-secondary' : 'btn btn-primary'} disabled={busy}>
             {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
             ส่งขออนุมัติ
           </button>
+          {/* ผู้มีสิทธิ์อนุมัติ (เจ้าของ/แอดมิน) ขอซื้อเอง — อนุมัติในตัว ไม่ต้องรอใคร */}
+          {canApprove ? (
+            <button type="button" className="btn btn-primary" onClick={(e) => submit(e, false, true)} disabled={busy}>
+              {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
+              บันทึกและอนุมัติทันที
+            </button>
+          ) : null}
         </div>
       </div>
     </form>
