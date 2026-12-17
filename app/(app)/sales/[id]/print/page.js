@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { autoApproveSmallDocs } from '@/lib/sales-auto-approve';
 import { prisma } from '@/lib/db';
 import { warrantyQr } from '@/lib/warranty';
 import { getSession, crossCompany } from '@/lib/session';
@@ -27,6 +28,8 @@ export default async function PrintSalesDocPage({ params }) {
   if (!isUuid(id)) notFound();
   const session = await getSession();
 
+  // เก็บตกใบยอดไม่เกินวงเงินที่ยังค้างอนุมัติ (ออกก่อนมีกติกา / ลายเซ็นมาทีหลัง)
+  await autoApproveSmallDocs({ id }).catch(() => 0);
   const doc = await prisma.salesDocument.findUnique({
     where: { id },
     include: {

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { Ban, BadgeCheck, Check, Copy, FileCheck, FileCode, FileText, Link2, Link2Off, LoaderCircle, Mail, PenLine, Receipt, Send, ShoppingBasket, TriangleAlert, X } from 'lucide-react';
-import { EXEC_SIGNATURE_DOC_TYPES, executiveSignatureGate, requiresExecutiveSignature } from '@/lib/sales-approval';
+import { AUTO_APPROVE_LIMIT, autoApprovable, EXEC_SIGNATURE_DOC_TYPES, executiveSignatureGate, requiresExecutiveSignature } from '@/lib/sales-approval';
 import { SALES_DOC_TYPES, CUSTOMER_SIGN } from '@/lib/tax';
 import { BUSINESS_LINES } from '@/lib/business-line';
 import { formatDateTimeTh } from '@/lib/thai';
@@ -396,7 +396,7 @@ export default function SalesActions({
       </div>
 
       {/* ---- อนุมัติ (ใบเสนอราคา · ใบแจ้งหนี้) ----
-           ทุกใบต้องให้เจ้าของหรือผู้บริหารกดอนุมัติก่อนถึงมือลูกค้า ไม่จำกัดวงเงิน
+           ยอดไม่เกิน AUTO_APPROVE_LIMIT ระบบอนุมัติให้เอง (lib/sales-auto-approve.js) เกินนั้นเจ้าของ/ผู้บริหารต้องกดอนุมัติ
            อนุมัติแล้วระบบประทับลายเซ็นผู้มีอำนาจของบริษัทให้เอง (lib/sales-approval.js) */}
       {approvalDoc && status !== 'cancelled' ? (
         <div className="card">
@@ -411,7 +411,7 @@ export default function SalesActions({
                 <span>
                   {internalSignerNote || internalSignerName} · {formatDateTimeTh(internalSignedAt)}
                 </span>
-                {canApprove && !finished ? (
+                {canApprove && !finished && !(needsExec && autoApprovable(docShape)) ? (
                   <button
                     className="btn btn-ghost btn-sm text-[var(--color-danger)]"
                     disabled={Boolean(busy)}
@@ -436,9 +436,11 @@ export default function SalesActions({
                     <span>
                       รออนุมัติ — ยังพิมพ์ บันทึก JPG ส่งอีเมล หรือแชร์ลิงก์ให้ลูกค้าไม่ได้
                       <span className="block text-xs mt-0.5">
-                        {canApprove
-                          ? 'ตรวจรายการและราคาแล้วกด “อนุมัติ” ลายเซ็นผู้มีอำนาจของบริษัทจะขึ้นบนเอกสารทันที'
-                          : 'ให้เจ้าของหรือผู้บริหารเปิดใบนี้แล้วกด “อนุมัติ”'}
+                        {autoApprovable(docShape)
+                          ? `ยอดไม่เกิน ${AUTO_APPROVE_LIMIT.toLocaleString('th-TH')} บาท ระบบจะอนุมัติให้เองเมื่อบริษัทอัปโหลดลายเซ็นผู้มีอำนาจแล้ว (หน้า “ข้อมูลบริษัท + VAT”)`
+                          : canApprove
+                            ? `ยอดเกิน ${AUTO_APPROVE_LIMIT.toLocaleString('th-TH')} บาท — ตรวจรายการและราคาแล้วกด “อนุมัติ” ลายเซ็นผู้มีอำนาจของบริษัทจะขึ้นบนเอกสารทันที`
+                            : `ยอดเกิน ${AUTO_APPROVE_LIMIT.toLocaleString('th-TH')} บาท — ให้เจ้าของหรือผู้บริหารเปิดใบนี้แล้วกด “อนุมัติ”`}
                       </span>
                     </span>
                   </p>

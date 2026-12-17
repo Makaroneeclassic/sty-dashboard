@@ -27,7 +27,8 @@ import { agentRate } from '@/lib/commission';
 import { normaliseMode } from '@/lib/commission-tiers';
 import { editability, snapshotDocument } from '@/lib/sales-edit';
 import { convertQuotation } from '@/lib/sales-convert';
-import { EXEC_SIGNATURE_DOC_TYPES, executiveSignatureGate, requiresExecutiveSignature } from '@/lib/sales-approval';
+import { autoApproveSmallDocs } from '@/lib/sales-auto-approve';
+import { AUTO_APPROVE_LIMIT, autoApprovable, EXEC_SIGNATURE_DOC_TYPES, executiveSignatureGate, requiresExecutiveSignature } from '@/lib/sales-approval';
 import { notify } from '@/lib/notify';
 import { quotationAcceptedFlex } from '@/lib/flex';
 import { writeAudit } from '@/lib/audit';
@@ -224,6 +225,8 @@ export async function PATCH(request, { params }) {
           request,
         });
 
+        // ยอดไม่เกินวงเงิน → อนุมัติให้เอง · แก้จนเกินวงเงิน → ถูกล้างอนุมัติด้านบนแล้ว ต้องกดอนุมัติใหม่
+        await autoApproveSmallDocs({ id }, { session, request }).catch(() => 0);
         return ok({ document: updated });
       }
 
@@ -637,6 +640,7 @@ export async function PATCH(request, { params }) {
           companyId: doc.companyId,
           request,
         });
+        await autoApproveSmallDocs({ id: invoice.id }, { session, request }).catch(() => 0);
         return ok({ document: invoice });
       }
 
@@ -700,6 +704,10 @@ export async function PATCH(request, { params }) {
       /** ลบลายเซ็นผู้บริหารที่เซ็นไปแล้ว — เซ็นผิดใบหรือเซ็นผิดคน ต้องแก้ได้ */
       case 'clearInternalSignature': {
         if (!can(session, 'sales.approve')) return forbidden('ยกเลิกการอนุมัติได้เฉพาะเจ้าของและผู้บริหาร');
+        // ยอดไม่เกินวงเงินระบบอนุมัติเองตามกติกา — ล้างไปก็ถูกประทับกลับทันที ไม่ต้องให้กด
+        if (requiresExecutiveSignature(doc) && autoApprovable(doc)) {
+          return badRequest(`ใบนี้ยอดไม่เกิน ${AUTO_APPROVE_LIMIT.toLocaleString('th-TH')} บาท ระบบอนุมัติให้อัตโนมัติ — ถ้าไม่ต้องการให้ออก ให้ยกเลิกใบแทน`);
+        }
         await prisma.salesDocument.update({
           where: { id },
           data: {

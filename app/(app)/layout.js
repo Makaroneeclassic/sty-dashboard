@@ -8,6 +8,7 @@ import { currentCompanyView } from '@/lib/company-filter';
 import { serialise } from '@/lib/json';
 import { prisma } from '@/lib/db';
 import { AWAITING_APPROVAL_WHERE } from '@/lib/sales-approval';
+import { autoApproveSmallDocs } from '@/lib/sales-auto-approve';
 import { approvalCount } from '@/lib/approval-inbox';
 
 export const dynamic = 'force-dynamic';
@@ -53,6 +54,8 @@ export default async function AppLayout({ children }) {
   try {
     if (can(session, 'sales.approve')) {
       const allCompanies = scopeOf(session, 'sales.approve') === 'all';
+      // ใบยอดไม่เกินวงเงินที่ค้างอยู่ → อนุมัติให้เองก่อนนับ (ส่วนใหญ่ไม่มีอะไรให้ทำ — คิวรีเดียว)
+      await autoApproveSmallDocs(allCompanies ? {} : { companyId: session.companyId }).catch(() => 0);
       const rows = await prisma.salesDocument.groupBy({
         by: ['docType'],
         where: { ...AWAITING_APPROVAL_WHERE, deletedAt: null, ...(allCompanies ? {} : { companyId: session.companyId }) },

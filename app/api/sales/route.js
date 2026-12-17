@@ -26,6 +26,7 @@ import { normaliseMode } from '@/lib/commission-tiers';
 import { notify } from '@/lib/notify';
 import { quotationCreatedFlex } from '@/lib/flex';
 import { writeAudit } from '@/lib/audit';
+import { autoApproveSmallDocs } from '@/lib/sales-auto-approve';
 import { ok, created, badRequest, forbidden, readJson, serverError } from '@/lib/json';
 import { SALES_FORM_DOC_TYPES, POS_ONLY_MESSAGE } from '@/lib/pos';
 import { validItemIds } from '@/lib/product-lookup';
@@ -250,6 +251,9 @@ export async function POST(request) {
       companyId,
       request,
     });
+
+    // ยอดไม่เกินวงเงิน → ประทับลายเซ็นผู้มีอำนาจให้เลย ไม่ต้องรออนุมัติ
+    await autoApproveSmallDocs({ id: document.id }, { session, request }).catch(() => 0);
 
     // แจ้งเฉพาะใบเสนอราคาที่ส่งออกแล้ว — ฉบับร่างยังไม่ถึงมือใคร การแจ้งตอนนั้น
     // จะกลายเป็นเสียงรบกวนจากการกดบันทึกระหว่างทำงาน
