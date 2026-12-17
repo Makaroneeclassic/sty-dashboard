@@ -32,10 +32,12 @@ const DEFAULTS = {
   fontPt: 8,
 };
 const PRESETS = [
+  // ม้วนของร้าน: กระดาษกว้าง 10 ซม. สูง 5 ซม. แบ่งซ้าย-ขวาเป็น 2 ดวง (ดวงละ ~49 มม. ร่องกลาง ~2 มม.)
+  { label: '100×50 มม. แบ่ง 2 ดวง ซ้าย-ขวา', widthMm: 49, heightMm: 50, columns: 2, gapMm: 2, barHeightMm: 14, fontPt: 9 },
   { label: '40×30 มม.', widthMm: 40, heightMm: 30, columns: 1 },
   { label: '50×30 มม.', widthMm: 50, heightMm: 30, columns: 1 },
   { label: '32×25 มม. × 3 ดวง', widthMm: 32, heightMm: 25, columns: 3 },
-  { label: '100×50 มม.', widthMm: 100, heightMm: 50, columns: 1 },
+  { label: '100×50 มม. ดวงเดียว', widthMm: 100, heightMm: 50, columns: 1, gapMm: 0 },
 ];
 
 const price = (n) => (Number(n) > 0 ? `฿${Number(n).toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}` : '');
