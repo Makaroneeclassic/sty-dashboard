@@ -184,8 +184,9 @@ export default async function PurchasePage({ searchParams }) {
                           {r.title}
                         </Link>
                         <span className="block truncate text-xs text-[var(--color-ink-muted)]">
-                          {r.category ? `${purchaseCategoryLabel(r.category)} · ` : ''}
-                          {r.justification}
+                          {[r.category ? purchaseCategoryLabel(r.category) : null, r.justification || null]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                         {(() => {
                           const due = paymentDueState(r);

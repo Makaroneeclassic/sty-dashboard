@@ -220,7 +220,11 @@ export default async function PurchaseDetailPage({ params }) {
         ) : null}
 
         <Card title="เหตุผลความจำเป็น" className="md:col-span-2">
-          <p className="text-sm whitespace-pre-wrap text-[var(--color-ink-soft)]">{row.justification}</p>
+          {row.justification ? (
+            <p className="text-sm whitespace-pre-wrap text-[var(--color-ink-soft)]">{row.justification}</p>
+          ) : (
+            <p className="text-sm text-[var(--color-ink-muted)]">ไม่ได้ระบุ</p>
+          )}
           {row.decisionReason ? (
             <div className="mt-4 rounded-lg bg-[var(--color-surface-muted)] px-3 py-2.5">
               <p className="text-xs font-semibold mb-1">เหตุผลของการตัดสินใจล่าสุด</p>

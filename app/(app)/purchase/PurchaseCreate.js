@@ -110,10 +110,6 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
       toast.error('กรุณาเลือกว่าค่าใช้จ่ายนี้เป็นของธุรกิจไหน');
       return;
     }
-    if (form.justification.trim().length < 15) {
-      toast.error('กรุณาอธิบายเหตุผลความจำเป็นอย่างน้อย 15 ตัวอักษร');
-      return;
-    }
     // บังคับเฉพาะตอนส่งขออนุมัติ — ฉบับร่างยังกรอกไม่ครบเป็นเรื่องปกติ
     if (!asDraft && !form.vatMode) {
       toast.error('กรุณาเลือกว่าราคาที่กรอกคิด VAT อย่างไร ก่อนส่งขออนุมัติ');
@@ -235,7 +231,7 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
 
           <div className="field sm:col-span-2">
             <label className="label" htmlFor="pr-just">
-              เหตุผลความจำเป็น <span className="text-[var(--color-danger)]">*</span>
+              เหตุผลความจำเป็น <span className="font-normal text-[var(--color-ink-muted)]">(ไม่บังคับ)</span>
             </label>
             <textarea
               id="pr-just"
@@ -243,9 +239,8 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
               placeholder="อธิบายว่าทำไมต้องซื้อ ถ้าไม่ซื้อจะกระทบงานอย่างไร และทำไมต้องเป็นสเปกนี้"
               value={form.justification}
               onChange={set('justification')}
-              required
             />
-            <p className="hint">ผู้อนุมัติอ่านช่องนี้เป็นหลัก — เขียนให้ชัดจะได้ไม่ต้องถามกลับ</p>
+            <p className="hint">เว้นว่างได้ — ถ้าเขียนไว้ ผู้อนุมัติจะได้ไม่ต้องถามกลับ</p>
           </div>
 
           <div className="field">

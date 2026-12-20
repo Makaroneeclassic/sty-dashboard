@@ -62,9 +62,6 @@ export async function POST(request) {
 
   const body = await readJson(request);
   if (!body?.title?.trim()) return badRequest('กรุณากรอกชื่อรายการที่ขอซื้อ');
-  if (!body?.justification?.trim() || body.justification.trim().length < 15) {
-    return badRequest('กรุณาอธิบายเหตุผลความจำเป็นอย่างน้อย 15 ตัวอักษร — ผู้อนุมัติใช้ข้อความนี้ตัดสินใจ');
-  }
   const items = Array.isArray(body.items) ? body.items.filter((i) => i?.name?.trim()) : [];
   if (items.length === 0) return badRequest('กรุณาเพิ่มรายการที่ต้องการซื้ออย่างน้อย 1 รายการ');
 
@@ -169,7 +166,8 @@ export async function POST(request) {
           category,
           paymentDueDate,
           businessLine: body.businessLine,
-          justification: body.justification.trim(),
+          // ไม่บังคับ — คอลัมน์เป็น NOT NULL จึงเก็บข้อความว่างแทน null
+          justification: typeof body?.justification === 'string' ? body.justification.trim() : '',
           priority: body.priority ?? 'normal',
           neededBy: body.neededBy ? new Date(`${body.neededBy}T00:00:00.000Z`) : null,
           suggestedSupplier: body.suggestedSupplier?.trim() || null,
