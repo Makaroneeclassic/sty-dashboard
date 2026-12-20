@@ -1,7 +1,7 @@
-# HANDOFF — งานที่ทำค้างอยู่ (อัปเดต 19 ธ.ค. 2569 / 2026-12-19)
+# HANDOFF — งานที่ทำค้างอยู่ (อัปเดต 20 ธ.ค. 2569 / 2026-12-20)
 
 > เอกสารนี้สำหรับ Claude (หรือคน) ที่มาทำต่อบนเครื่องใหม่ — อ่านไฟล์นี้ก่อนเริ่มงาน
-> ความจำ (memory) ของ Claude อยู่ในเครื่องเก่าเครื่องเดียว ไม่ได้ย้ายมากับ git — สาระสำคัญจึงสรุปไว้ในหัวข้อ 2
+> ความจำ (memory) ของ Claude ไม่ย้ายมากับ git — สาระสำคัญจึงสรุปไว้ในหัวข้อ 2 (เครื่องปัจจุบันบันทึกความจำไว้แล้วเมื่อ 20 ธ.ค. 2569)
 
 ---
 
@@ -68,7 +68,8 @@
 
 **A. ตั้ง env ใน Dokploy**
 - ใส่ค่า `QZ_CERT_B64` และ `QZ_KEY_B64` แล้ว redeploy
-- ค่าทั้งสองอยู่ในไฟล์ `QZ_CERT_B64.txt` และ `QZ_KEY_B64.txt` ในโฟลเดอร์ `~/Downloads/sty-qz/` บน**เครื่อง Mac เครื่องเดิม** (ไม่อยู่ใน git)
+- ค่าทั้งสองอยู่ในไฟล์ `QZ_CERT_B64.txt` และ `QZ_KEY_B64.txt` ในโฟลเดอร์ `~/Downloads/sty-qz/` (ไม่อยู่ใน git)
+- **ย้ายมาเครื่อง Mac ใหม่แล้วเมื่อ 20 ธ.ค. 2569** ตรวจแล้วว่า `key.pem` เป็นคีย์คู่ของ `override.crt` จริง และไฟล์ `.txt` ทั้งสองถอด base64 ออกมาตรงกับ PEM เป๊ะ — ก๊อปวางลง Dokploy ได้ทั้งก้อน
 - ถ้าย้ายเครื่อง ให้ก๊อปโฟลเดอร์นี้ไปแบบปลอดภัย หรือ generate คีย์ใหม่ก็ได้ แต่ถ้าทำใหม่ต้องเปลี่ยน `override.crt` ที่เครื่องร้านด้วย
 
 **B. ที่เครื่องหน้าร้าน (Windows)**
@@ -123,19 +124,39 @@ git clone <repo> && cd sty-dashboard && npm ci
 ```
 
 **2. ไฟล์ env**
-- ก๊อป `.env` ของ dev มาจากเครื่องเดิม (ไม่อยู่ใน git)
-- ห้ามก๊อป `.env.cloud.local` ถ้าไม่จำเป็น เพราะเป็นไฟล์ต่อ prod
+- ก๊อป `.env` ของ dev มาจากเครื่องเดิม (ไม่อยู่ใน git) — **ย้ายมาเครื่องปัจจุบันแล้ว**
+- `.env.cloud.local` เป็นไฟล์ต่อ prod อย่าก๊อปไปเครื่องอื่นถ้าไม่จำเป็น — **อยู่บนเครื่องปัจจุบันแล้วเช่นกัน**
 
 **3. ฐานข้อมูล dev**
-- เดิมใช้ Postgres 18 ใน Docker ชื่อ `sty-pg` พอร์ต 5433
 
-**4. ทดสอบ API แบบไม่ยุ่งกับ DB dev** — ใช้ Postgres ชั่วคราว:
+ต้องเป็น **PostgreSQL 18** (ให้ตรงกับ prod) พอร์ต **5433** role `sty` db `sty_dev` ตามที่ `.env` ตั้งไว้
+
+- เครื่องเก่าใช้ Postgres 18 ใน Docker ชื่อ `sty-pg`
+- **เครื่อง Mac ปัจจุบัน (ตั้งค่า 20 ธ.ค. 2569) ไม่มี Homebrew และไม่มี Docker** เพราะทั้งคู่ต้องใช้ `sudo` ซึ่ง Claude ใส่รหัสผ่านให้ไม่ได้ จึงติดตั้งทุกอย่างในโฮมไดเรกทอรีแทน:
+  - **Node 22 + npm 11.6.2** (ตรงกับ `Dockerfile`) แตกจาก tarball ของ nodejs.org ไว้ที่ `~/.local/node` · เพิ่ม PATH ใน `~/.zshrc` กับ `~/.zprofile` แล้ว
+  - **PostgreSQL 18.7** จาก [Postgres.app](https://postgresapp.com) ก๊อปไว้ที่ `~/Applications/Postgres.app` (ลบเวอร์ชัน 14–17 และ 19 ที่ไม่ใช้ออกแล้ว เหลือ 407 MB) · data dir อยู่ที่ `~/Library/Application Support/Postgres/sty-dev-18` ฟังเฉพาะ `127.0.0.1`
+
 ```bash
-docker run -d --rm --name apt -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16-alpine
-DATABASE_URL='postgresql://postgres:test@127.0.0.1:55432/postgres?sslmode=disable' npx prisma db push
+PGBIN=~/Applications/Postgres.app/Contents/Versions/18/bin
+PGDATA=~/Library/Application\ Support/Postgres/sty-dev-18
+"$PGBIN/pg_ctl" -D "$PGDATA" -l "$PGDATA/server.log" start   # เปิด
+"$PGBIN/pg_ctl" -D "$PGDATA" stop                            # ปิด
+"$PGBIN/pg_isready" -h 127.0.0.1 -p 5433                     # เช็ก
+```
+
+- **ไม่สตาร์ตเองตอนรีบูต** ต้องสั่งเองตามคำสั่งข้างบน (หรือเปิดแอป Postgres.app หนึ่งครั้งแล้วติ๊ก Start automatically)
+- สร้างข้อมูลตั้งต้น: `npm run db:push` แล้ว `npm run db:seed:sty` (สร้างแค่บริษัท STY กับบัญชี owner ไม่มีข้อมูลปลอม รันซ้ำได้)
+
+**4. ทดสอบ API แบบไม่ยุ่งกับ DB dev** — สร้างฐานข้อมูลชั่วคราวบนเซิร์ฟเวอร์ตัวเดิม:
+```bash
+PGBIN=~/Applications/Postgres.app/Contents/Versions/18/bin
+"$PGBIN/createdb" -h 127.0.0.1 -p 5433 -U sty sty_scratch
+DATABASE_URL='postgresql://sty:<รหัสผ่านจาก .env>@127.0.0.1:5433/sty_scratch?sslmode=disable' npx prisma db push
+# เสร็จแล้วลบทิ้ง: "$PGBIN/dropdb" -h 127.0.0.1 -p 5433 -U sty sty_scratch
 ```
 - เรียก route handler ตรง ๆ ด้วย `NextRequest` (import จาก `next/server.js`)
 - ใช้ session token จาก `signAccessToken` ใน `lib/auth.js`
+- ล็อกอินผ่าน API ใช้ฟิลด์ชื่อ **`identifier`** (ไม่ใช่ `username`) คู่กับ `password` — ดู `app/api/auth/login/route.js`
 
 **5. ตรวจก่อน push**
 - รัน `npx next build`
