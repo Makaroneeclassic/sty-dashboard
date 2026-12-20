@@ -329,124 +329,124 @@ export default function PurchaseCreate({
 
         {/* ---- รายการสินค้า ---- */}
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <p className="label">รายการที่ขอซื้อ</p>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setItems((prev) => [...prev, { ...EMPTY_ITEM }])}
-            >
-              <Plus size={14} /> เพิ่มรายการ
-            </button>
-          </div>
+          <p className="label mb-2">รายการที่ขอซื้อ</p>
 
-          <div className="table-wrap border border-[var(--color-line)] rounded-lg">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th style={{ minWidth: '14rem' }}>ชื่อ / สเปก</th>
-                  <th className="num" style={{ minWidth: '5rem' }}>จำนวน</th>
-                  <th style={{ minWidth: '7rem' }}>หน่วย</th>
-                  <th className="num" style={{ minWidth: '7rem' }}>ราคา/หน่วย</th>
-                  <th className="num" style={{ minWidth: '7rem' }}>รวม</th>
-                  <th style={{ width: '3rem' }} />
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item, index) => (
-                  <tr key={index}>
-                    <td>
-                      <div className="mb-1">
-                        <LookupInput
-                          endpoint="/api/lookup/products"
+          {/* การ์ดทีละรายการแทนตาราง — ตารางกว้างทำให้ช่องชื่อ/สเปกแคบและต้องเลื่อนซ้ายขวา
+               โดยเฉพาะบนมือถือ การ์ดให้ชื่อและสเปกเต็มความกว้าง ตัวเลขอยู่บรรทัดล่าง */}
+          <ol className="space-y-3">
+            {items.map((item, index) => (
+              <li key={index} className="rounded-lg border border-[var(--color-line)] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--color-ink-muted)]">รายการที่ {index + 1}</span>
+                  {items.length > 1 ? (
+                    <button
+                      type="button"
+                      className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                      onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}
+                      aria-label={`ลบรายการที่ ${index + 1}`}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  ) : null}
+                </div>
+
+                <div>
+                  <LookupInput
+                    endpoint="/api/lookup/products"
                     scan
-                          params={{ company: form.companyId }}
-                          renderItem={ProductOption}
-                          placeholder={stockCategory ? 'พิมพ์ชื่อ รหัส หรือบาร์โค้ด แล้วเลือกจากคลัง' : 'ชื่อสินค้า — พิมพ์เพื่อเลือกจากคลัง หรือพิมพ์เอง'}
-                          value={item.name}
-                          onChange={(text) => typeItemName(index, text)}
-                          onSelect={(p) => pickProduct(index, p)}
-                        />
-                        {item.inventoryItemId ? (
-                          <div className="mt-1 flex items-center gap-1.5 text-xs">
-                            <span className="badge badge-ok gap-1">
-                              <Package size={11} /> {item.sku}
-                            </span>
-                            {item.onHand != null ? (
-                              <span className={`tnum ${item.onHand <= 0 ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink-muted)]'}`}>
-                                คงเหลือ {Number(item.onHand).toLocaleString('th-TH')} {item.unitLabel}
-                              </span>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
-                              onClick={() => updateItem(index, 'inventoryItemId', null)}
-                              title="เลิกผูกกับสินค้า"
-                            >
-                              <X size={12} />
-                            </button>
-                          </div>
-                        ) : stockCategory && item.name.trim() ? (
-                          <p className="mt-1 text-xs text-[var(--color-warn)] inline-flex items-center gap-1">
-                            <TriangleAlert size={12} /> ยังไม่ได้เลือกจากคลัง
-                          </p>
-                        ) : null}
-                      </div>
-                      <input
-                        className="input"
-                        placeholder="สเปก / รุ่น / ยี่ห้อ (ถ้ามี)"
-                        value={item.spec}
-                        onChange={(e) => updateItem(index, 'spec', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        className="input tnum text-end"
-                        value={item.quantity}
-                        onChange={(e) => updateItem(index, 'quantity', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        className="input"
-                        value={item.unitLabel}
-                        onChange={(e) => updateItem(index, 'unitLabel', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        className="input tnum text-end"
-                        placeholder="0.00"
-                        value={item.unitPrice}
-                        onChange={(e) => updateItem(index, 'unitPrice', e.target.value)}
-                      />
-                    </td>
-                    <td className="num tnum">
-                      {formatBaht((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0), { symbol: false })}
-                    </td>
-                    <td>
-                      {items.length > 1 ? (
-                        <button
-                          type="button"
-                          className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
-                          onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}
-                          aria-label="ลบรายการ"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                    params={{ company: form.companyId }}
+                    renderItem={ProductOption}
+                    placeholder={stockCategory ? 'พิมพ์ชื่อ รหัส หรือบาร์โค้ด แล้วเลือกจากคลัง' : 'ชื่อสินค้า — พิมพ์เพื่อเลือกจากคลัง หรือพิมพ์เอง'}
+                    value={item.name}
+                    onChange={(text) => typeItemName(index, text)}
+                    onSelect={(p) => pickProduct(index, p)}
+                  />
+                  {item.inventoryItemId ? (
+                    <div className="mt-1 flex items-center gap-1.5 text-xs">
+                      <span className="badge badge-ok gap-1">
+                        <Package size={11} /> {item.sku}
+                      </span>
+                      {item.onHand != null ? (
+                        <span className={`tnum ${item.onHand <= 0 ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink-muted)]'}`}>
+                          คงเหลือ {Number(item.onHand).toLocaleString('th-TH')} {item.unitLabel}
+                        </span>
                       ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      <button
+                        type="button"
+                        className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                        onClick={() => updateItem(index, 'inventoryItemId', null)}
+                        title="เลิกผูกกับสินค้า"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : stockCategory && item.name.trim() ? (
+                    <p className="mt-1 text-xs text-[var(--color-warn)] inline-flex items-center gap-1">
+                      <TriangleAlert size={12} /> ยังไม่ได้เลือกจากคลัง
+                    </p>
+                  ) : null}
+                </div>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  placeholder="สเปก / รุ่น / ยี่ห้อ (ถ้ามี)"
+                  aria-label={`สเปกรายการที่ ${index + 1}`}
+                  value={item.spec}
+                  onChange={(e) => updateItem(index, 'spec', e.target.value)}
+                />
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                  <label className="block">
+                    <span className="text-xs text-[var(--color-ink-muted)]">จำนวน</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      className="input tnum text-end"
+                      value={item.quantity}
+                      onChange={(e) => updateItem(index, 'quantity', e.target.value)}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-[var(--color-ink-muted)]">หน่วย</span>
+                    <input
+                      className="input"
+                      value={item.unitLabel}
+                      onChange={(e) => updateItem(index, 'unitLabel', e.target.value)}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-[var(--color-ink-muted)]">ราคา/หน่วย</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      className="input tnum text-end"
+                      placeholder="0.00"
+                      value={item.unitPrice}
+                      onChange={(e) => updateItem(index, 'unitPrice', e.target.value)}
+                    />
+                  </label>
+                  <div className="text-end">
+                    <span className="block text-xs text-[var(--color-ink-muted)]">รวม</span>
+                    <span className="block py-2 font-semibold tnum">
+                      {formatBaht((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0), { symbol: false })}
+                    </span>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm mt-2"
+            onClick={() => setItems((prev) => [...prev, { ...EMPTY_ITEM }])}
+          >
+            <Plus size={14} /> เพิ่มรายการ
+          </button>
 
           {/* ---- ราคาที่กรอกคิด VAT อย่างไร ----
                ไม่เลือกไว้ให้ล่วงหน้า เพราะ "1,070 บาท" ที่ผู้ขายบอกมาตีความได้สองแบบ
