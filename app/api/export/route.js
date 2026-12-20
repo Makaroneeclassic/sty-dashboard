@@ -21,7 +21,7 @@ import { toCsv, csvResponse, fileNameOf, asText, formatDate, formatDateTime } fr
 import { parseThaiLocal } from '@/lib/thai';
 import { EXPENSE_CATEGORY, EXPENSE_STATUS_LABEL } from '@/lib/expense';
 import { ADVANCE_STATUS } from '@/lib/advance';
-import { PURCHASE_STATUS_LABEL, PRIORITY_LABEL } from '@/lib/purchase';
+import { PURCHASE_STATUS_LABEL, PRIORITY_LABEL, hideOthersDrafts } from '@/lib/purchase';
 import { ITEM_TYPES } from '@/lib/inventory';
 import {
   buildStockTimeline,
@@ -100,7 +100,8 @@ const DATASETS = {
     label: 'ใบขอซื้อ',
     async rows({ session, where }) {
       return prisma.purchaseRequest.findMany({
-        where: { ...ownerScope(session, 'purchase.view', 'requesterId'), deletedAt: null, ...where },
+        // ร่างเป็นของผู้ขอคนเดียว — ไม่ส่งออกร่างของคนอื่น
+        where: { AND: [ownerScope(session, 'purchase.view', 'requesterId'), hideOthersDrafts(session)], deletedAt: null, ...where },
         include: {
           requester: { select: { firstName: true, lastName: true, nickname: true, employeeCode: true } },
           department: { select: { name: true } },

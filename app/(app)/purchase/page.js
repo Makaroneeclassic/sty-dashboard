@@ -6,7 +6,8 @@ import { can } from '@/lib/rbac';
 import { serialise } from '@/lib/json';
 import { PageHeader, Stat, StatusBadge, EmptyState, Card } from '@/components/ui';
 import { formatBaht, formatDateTh, timeAgoTh } from '@/lib/thai';
-import { PURCHASE_STATUS_LABEL, PURCHASE_STATUS_TONE, PRIORITY_LABEL, PRIORITY_TONE, withOwnRequests, purchaseCategoryLabel, paymentDueState } from '@/lib/purchase';
+import { PURCHASE_STATUS_LABEL, PURCHASE_STATUS_TONE, PRIORITY_LABEL, PRIORITY_TONE, withOwnRequests, hideOthersDrafts, purchaseCategoryLabel, paymentDueState } from '@/lib/purchase';
+import { resolveRequesterId } from '@/lib/purchase-input';
 import { resolveCompanyFilter, viewingCompanyId } from '@/lib/company-filter';
 import CompanyFilter from '@/components/CompanyFilter';
 import ExportButton from '@/components/ExportButton';
@@ -16,6 +17,8 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'ใบขอซื้อ (PR)' };
 
 const TABS = [
+  // ร่างเห็นเฉพาะของตัวเอง (hideOthersDrafts) — แท็บนี้จึงเป็น "ร่างของฉัน" เสมอ
+  { key: 'draft', label: 'ร่างของฉัน' },
   { key: 'pending', label: 'รออนุมัติ' },
   { key: 'approved', label: 'อนุมัติแล้ว' },
   { key: 'ordered', label: 'สั่งซื้อแล้ว' },
@@ -31,7 +34,14 @@ export default async function PurchasePage({ searchParams }) {
   const status = sp?.status ?? 'pending';
 
   const filter = await resolveCompanyFilter(session, 'purchase.view', sp);
-  const scope = { ...withOwnRequests(ownerScope(session, 'purchase.view', 'requesterId'), session), ...filter.where, deletedAt: null };
+  // อ่านรหัสพนักงานซ้ำจากฐานข้อมูล — บัญชีที่เพิ่งผูกกับพนักงานหลังล็อกอินจะได้เห็นร่างของตัวเอง
+  const viewer = { ...session, employeeId: await resolveRequesterId(session) };
+  // ซ้อนด้วย AND เพราะทั้งขอบเขตสิทธิ์และตัวกรองร่างต่างก็ใช้ OR ของตัวเอง
+  const scope = {
+    AND: [withOwnRequests(ownerScope(session, 'purchase.view', 'requesterId'), viewer), hideOthersDrafts(viewer)],
+    ...filter.where,
+    deletedAt: null,
+  };
   const isApprover = can(session, 'purchase.approve');
 
   const [requests, counts, companies] = await Promise.all([

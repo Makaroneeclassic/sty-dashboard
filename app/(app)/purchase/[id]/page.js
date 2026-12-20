@@ -3,7 +3,7 @@ import CompanyHeading from '@/components/CompanyHeading';
 import CostCenterSelect from '@/components/CostCenterSelect';
 import { listBusinessLines } from '@/lib/business/registry';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, FileDown, PackagePlus } from 'lucide-react';
+import { ArrowLeft, FileDown, PackagePlus, Pencil } from 'lucide-react';
 import { prisma } from '@/lib/db';
 import { getSession } from '@/lib/session';
 import { can } from '@/lib/rbac';
@@ -21,6 +21,7 @@ import {
   paymentDueState,
 } from '@/lib/purchase';
 import PurchaseActions from './PurchaseActions';
+import { resolveRequesterId } from '@/lib/purchase-input';
 import SlipLink from '@/components/SlipLink';
 import { resolveDownloadUrl } from '@/lib/storage';
 
@@ -59,7 +60,11 @@ export default async function PurchaseDetailPage({ params }) {
 
   if (!row || row.deletedAt) notFound();
   const crossCompany = session.role === 'owner' || session.role === 'management';
-  const isRequester = session.employeeId === row.requesterId;
+  // อ่านรหัสพนักงานซ้ำจากฐานข้อมูล — บัญชีที่เพิ่งผูกกับพนักงานหลังล็อกอิน session ยังไม่รู้
+  const isRequester = (await resolveRequesterId(session)) === row.requesterId;
+  // ร่างเป็นของผู้ขอคนเดียว — คนอื่น (รวมผู้อนุมัติและเจ้าของบริษัท) เห็นเมื่อส่งขออนุมัติแล้วเท่านั้น
+  if (row.status === 'draft' && !isRequester) notFound();
+  const editable = row.status === 'draft' && isRequester;
   // ผู้ขอเห็นใบของตัวเองเสมอ แม้จะขอในนามบริษัทอื่นในเครือ
   if (!crossCompany && !isRequester && row.companyId !== session.companyId) notFound();
 
@@ -114,7 +119,14 @@ export default async function PurchaseDetailPage({ params }) {
           </div>
         </div>
 
-        <PurchaseActions id={row.id} companyId={row.companyId} actions={serialise(actions)} />
+        <div className="flex flex-wrap items-start gap-2">
+          {editable ? (
+            <Link href={`/purchase/${row.id}/edit`} className="btn btn-secondary btn-sm">
+              <Pencil size={15} /> แก้ไข
+            </Link>
+          ) : null}
+          <PurchaseActions id={row.id} companyId={row.companyId} actions={serialise(actions)} />
+        </div>
         {/* ใบสั่งซื้อส่งผู้ขาย — บันทึกเป็น PDF ได้เมื่ออนุมัติแล้ว */}
         {['approved', 'ordered', 'received'].includes(row.status) ? (
           <Link href={`/purchase/${row.id}/print`} target="_blank" className="btn btn-secondary btn-sm mt-2">
@@ -131,6 +143,13 @@ export default async function PurchaseDetailPage({ params }) {
           </Link>
         ) : null}
       </div>
+
+      {editable ? (
+        <div className="mb-5 rounded-lg border border-[var(--color-line)] bg-[var(--color-surface-muted)] px-4 py-3 text-sm">
+          <p className="font-medium">ใบนี้ยังเป็นร่าง — ผู้อนุมัติยังไม่เห็น</p>
+          <p className="text-[var(--color-ink-soft)] mt-0.5">กด “แก้ไข” เพื่อแก้รายละเอียดได้ไม่จำกัดครั้ง พร้อมแล้วค่อยกด “ส่งขออนุมัติ”</p>
+        </div>
+      ) : null}
 
       <div className="grid gap-5 md:grid-cols-2">
         <Card title="ผู้ขอซื้อ">

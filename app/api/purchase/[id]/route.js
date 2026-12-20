@@ -1,5 +1,6 @@
 /**
  * GET   /api/purchase/:id — ใบขอซื้อพร้อมประวัติทุกการกระทำ
+ * PUT   /api/purchase/:id — แก้ร่าง (เฉพาะผู้ขอ และเฉพาะตอนยังเป็นร่าง) · { ...ฟอร์ม, submit?, approveNow? }
  * PATCH /api/purchase/:id — { action, reason }
  *
  * action ที่รองรับอยู่ในตาราง PURCHASE_ACTIONS (lib/purchase.js) ซึ่ง UI
@@ -11,7 +12,8 @@
 
 import { prisma } from '@/lib/db';
 import { authorize, can } from '@/lib/session';
-import { PURCHASE_ACTIONS } from '@/lib/purchase';
+import { PURCHASE_ACTIONS, purchaseSubmitProblem, isOthersDraft } from '@/lib/purchase';
+import { readPurchaseInput, resolveRequesterId, planApproveNow, submitFields, recordApproveNow } from '@/lib/purchase-input';
 import { rolesFor, nextStepFor, progressText } from '@/lib/approval';
 import { writeAudit } from '@/lib/audit';
 import { ok, badRequest, notFound, forbidden, readJson, routeError } from '@/lib/json';
@@ -38,8 +40,104 @@ export async function GET(request, { params }) {
   const { id } = await params;
   const row = await load(id);
   if (!row || row.deletedAt) return notFound('ไม่พบใบขอซื้อนี้');
-  if (!canSee(session, row)) return forbidden();
+  const viewer = await asViewer(session);
+  if (isOthersDraft(viewer, row)) return notFound('ไม่พบใบขอซื้อนี้');
+  if (!canSee(viewer, row)) return forbidden();
   return ok({ request: row });
+}
+
+/**
+ * แก้ร่าง — แทนที่ทุกช่องและรายการสินค้าทั้งชุด แล้วคิดยอดรวม/VAT ใหม่
+ *
+ * บริษัทที่ขอในนามเปลี่ยนไม่ได้ เพราะเลขที่ PR ออกจากชุดเลขของบริษัทเดิมไปแล้ว
+ * (อยากเปลี่ยนบริษัท = ยกเลิกร่างนี้แล้วสร้างใหม่)
+ */
+export async function PUT(request, { params }) {
+  const { session, response } = await authorize(request, 'purchase.create');
+  if (response) return response;
+
+  const { id } = await params;
+  const body = await readJson(request);
+  const submitting = body?.submit === true;
+
+  try {
+    const row = await prisma.purchaseRequest.findUnique({
+      where: { id },
+      select: { id: true, companyId: true, status: true, requesterId: true, prNumber: true, totalAmount: true, deletedAt: true },
+    });
+    if (!row || row.deletedAt) return notFound('ไม่พบใบขอซื้อนี้');
+
+    const me = await resolveRequesterId(session);
+    // ร่างของคนอื่นทำเหมือนไม่มีอยู่ — ไม่บอกด้วยซ้ำว่ามีใบนี้
+    if (row.status === 'draft' && me !== row.requesterId) return notFound('ไม่พบใบขอซื้อนี้');
+    if (me !== row.requesterId) return forbidden('แก้ไขได้เฉพาะผู้ขอซื้อที่สร้างใบนี้');
+    if (row.status !== 'draft') return badRequest('แก้ไขได้เฉพาะใบที่ยังเป็นร่าง — ใบนี้ส่งขออนุมัติไปแล้ว');
+
+    const parsed = await readPurchaseInput(body, { companyId: row.companyId, submitting });
+    if (parsed.error) return badRequest(parsed.error);
+    const { fields, itemRows } = parsed.input;
+
+    const approveNow =
+      submitting && body.approveNow === true ? await planApproveNow(session, row.companyId, fields.totalAmount) : null;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      // กันกดพร้อมกันสองแท็บ: ถ้าระหว่างนี้ใบถูกส่ง/ยกเลิกไปแล้ว จะไม่เขียนทับ
+      const { count } = await tx.purchaseRequest.updateMany({
+        where: { id, status: 'draft', deletedAt: null },
+        data: { ...fields, ...(submitting ? submitFields(session, approveNow) : {}) },
+      });
+      if (count === 0) throw Object.assign(new Error('not a draft'), { status: 409 });
+
+      await tx.purchaseRequestItem.deleteMany({ where: { requestId: id } });
+      if (itemRows.length) {
+        await tx.purchaseRequestItem.createMany({ data: itemRows.map((r) => ({ ...r, requestId: id })) });
+      }
+
+      await tx.purchaseRequestEvent.create({
+        data: {
+          requestId: id,
+          action: 'update',
+          fromStatus: 'draft',
+          toStatus: 'draft',
+          actorId: session.sub,
+          actorName: session.name,
+          reason: 'แก้ไขร่าง',
+        },
+      });
+      if (submitting) {
+        await tx.purchaseRequestEvent.create({
+          data: {
+            requestId: id,
+            action: 'submit',
+            fromStatus: 'draft',
+            toStatus: 'pending',
+            actorId: session.sub,
+            actorName: session.name,
+            reason: 'ส่งขออนุมัติ',
+          },
+        });
+        await recordApproveNow(tx, { session, companyId: row.companyId, requestId: id, approveNow });
+      }
+
+      return tx.purchaseRequest.findUnique({ where: { id }, include: { items: { orderBy: { sortOrder: 'asc' } } } });
+    });
+
+    await writeAudit({
+      session,
+      action: submitting ? 'purchase.submit' : 'purchase.update',
+      entityType: 'purchase_request',
+      entityId: id,
+      before: { status: row.status, total: Number(row.totalAmount) },
+      after: { status: updated.status, total: Number(updated.totalAmount), items: updated.items.length },
+      companyId: row.companyId,
+      request,
+    });
+
+    return ok({ request: updated, approved: updated.status === 'approved' });
+  } catch (err) {
+    if (err?.status === 409) return badRequest('ใบนี้ไม่ใช่ร่างแล้ว — อาจถูกส่งขออนุมัติหรือยกเลิกจากหน้าอื่น ลองเปิดใบใหม่อีกครั้ง');
+    return routeError('[api/purchase/:id PUT]', err);
+  }
 }
 
 export async function PATCH(request, { params }) {
@@ -55,19 +153,27 @@ export async function PATCH(request, { params }) {
   try {
     const row = await load(id);
     if (!row || row.deletedAt) return notFound('ไม่พบใบขอซื้อนี้');
-    if (!canSee(session, row)) return forbidden();
+    const viewer = await asViewer(session);
+    if (isOthersDraft(viewer, row)) return notFound('ไม่พบใบขอซื้อนี้');
+    if (!canSee(viewer, row)) return forbidden();
 
     if (!def.from.includes(row.status)) {
       return badRequest(`ใบนี้อยู่ในสถานะที่ทำรายการนี้ไม่ได้`);
     }
 
-    const isRequester = session.employeeId && session.employeeId === row.requesterId;
+    const isRequester = Boolean(viewer.employeeId) && viewer.employeeId === row.requesterId;
     const allowed = (def.byRequester && isRequester) || can(session, def.permission);
     if (!allowed) return forbidden('ไม่มีสิทธิ์ทำรายการนี้');
 
     const reason = body?.reason?.trim();
     if (def.requiresReason && !reason) {
       return badRequest(`กรุณาระบุเหตุผลสำหรับ "${def.label}"`);
+    }
+
+    // ส่งร่างขออนุมัติ — ตรวจครบเหมือนตอนสร้างใบแล้วส่งทันที (เดิมไม่ตรวจเลย)
+    if (actionKey === 'submit') {
+      const problem = purchaseSubmitProblem(row);
+      if (problem) return badRequest(`${problem} — กด "แก้ไข" เพื่อกรอกให้ครบก่อนส่ง`);
     }
 
     // สั่งซื้อต้องมีสลิปโอน รับของต้องมีใบเสร็จ — ตรวจซ้ำฝั่งเซิร์ฟเวอร์ ไม่เชื่อหน้าจออย่างเดียว
@@ -204,10 +310,21 @@ export async function PATCH(request, { params }) {
 }
 
 function canSee(session, row) {
+  // ร่างเป็นของผู้ขอคนเดียว — แม้แต่เจ้าของบริษัทก็ไม่เห็นจนกว่าจะส่งขออนุมัติ
+  if (isOthersDraft(session, row)) return false;
   if (session.role === 'owner' || session.role === 'management') return true;
   // ผู้ขอเห็นใบของตัวเองเสมอ แม้จะขอในนามบริษัทอื่นในเครือ
   if (session.employeeId && session.employeeId === row.requesterId) return true;
   if (row.companyId !== session.companyId) return false;
   if (can(session, 'purchase.approve')) return true;
   return session.employeeId === row.requesterId;
+}
+
+/**
+ * session พร้อมรหัสพนักงานที่อ่านซ้ำจากฐานข้อมูล — บัญชีที่เพิ่งผูกกับพนักงานหลังล็อกอิน
+ * session ยังไม่รู้ ถ้าใช้ค่าจาก session ตรง ๆ เจ้าของร่างจะมองไม่เห็นร่างของตัวเอง
+ */
+async function asViewer(session) {
+  if (session.employeeId) return session;
+  return { ...session, employeeId: await resolveRequesterId(session) };
 }

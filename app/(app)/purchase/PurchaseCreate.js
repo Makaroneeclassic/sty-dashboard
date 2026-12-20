@@ -6,7 +6,7 @@ import CostCenterSelect from '@/components/CostCenterSelect';
 import toast from 'react-hot-toast';
 import { Plus, Trash2, LoaderCircle, ShoppingCart, Package, X, TriangleAlert } from 'lucide-react';
 import { formatBaht, toISODate } from '@/lib/thai';
-import { summarisePurchase, PRIORITY_LABEL, PURCHASE_VAT_MODES, PURCHASE_CATEGORIES } from '@/lib/purchase';
+import { summarisePurchase, purchaseSubmitProblem, PRIORITY_LABEL, PURCHASE_VAT_MODES, PURCHASE_CATEGORIES } from '@/lib/purchase';
 import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
 
 const EMPTY_ITEM = { name: '', spec: '', quantity: 1, unitLabel: 'ชิ้น', unitPrice: '', note: '', inventoryItemId: null, sku: null, onHand: null };
@@ -26,21 +26,41 @@ const EMPTY_FORM = {
 };
 
 /**
- * ฟอร์มสร้างใบขอซื้อ
+ * ฟอร์มใบขอซื้อ — ใช้ทั้งสร้างใหม่ (mode="create") และแก้ร่าง (mode="edit" + initial)
+ *
+ * ปุ่มหลักคือ "บันทึกร่าง" (กด Enter = บันทึกร่าง) ร่างกรอกแค่ชื่อรายการก็บันทึกได้
+ * แล้วกลับมาแก้ทีหลัง ส่วนเงื่อนไขครบชุดตรวจตอนส่งขออนุมัติด้วย purchaseSubmitProblem()
+ * ตัวเดียวกับที่ API ใช้ — ข้อความที่เห็นในฟอร์มจึงตรงกับที่เซิร์ฟเวอร์ตอบ
  *
  * ยอดรวมคำนวณด้วย summarisePurchase() ตัวเดียวกับที่ API ใช้ ตัวเลขที่ผู้ขอเห็น
  * ตอนกรอกจึงตรงกับที่ผู้อนุมัติเห็น — ต่างกันแม้บาทเดียวก็ทำให้เกิดคำถาม
+ *
+ * @param {{ id: string, prNumber: string, form: object, items: object[] }} [initial] ร่างที่จะแก้
  */
-export default function PurchaseCreate({ companies = [], defaultCompanyId, costLines, canApprove = false }) {
+export default function PurchaseCreate({
+  companies = [],
+  defaultCompanyId,
+  costLines,
+  canApprove = false,
+  mode = 'create',
+  initial = null,
+}) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({
-    ...EMPTY_FORM,
-    // ขอซื้อในนามบริษัทไหนในเครือ — ใบเข้าคิวผู้อนุมัติและใช้เลขที่/VAT ของบริษัทนั้น
-    companyId: defaultCompanyId ?? companies[0]?.id ?? '',
-  });
-  const [items, setItems] = useState([{ ...EMPTY_ITEM }]);
+  const editing = mode === 'edit' && Boolean(initial?.id);
+  const [open, setOpen] = useState(editing);
+  const [busy, setBusy] = useState(null); // 'draft' | 'submit' | 'approve' — ปุ่มที่กำลังทำงาน
+  const [form, setForm] = useState(
+    editing
+      ? { ...EMPTY_FORM, ...initial.form }
+      : {
+          ...EMPTY_FORM,
+          // ขอซื้อในนามบริษัทไหนในเครือ — ใบเข้าคิวผู้อนุมัติและใช้เลขที่/VAT ของบริษัทนั้น
+          companyId: defaultCompanyId ?? companies[0]?.id ?? '',
+        }
+  );
+  const [items, setItems] = useState(
+    editing && initial.items?.length ? initial.items.map((i) => ({ ...EMPTY_ITEM, ...i })) : [{ ...EMPTY_ITEM }]
+  );
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const company = companies.find((c) => c.id === form.companyId);
@@ -88,56 +108,50 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
     );
   }
 
-  async function submit(event, asDraft = false, approveNow = false) {
+  /** @param {'draft'|'submit'|'approve'} action */
+  async function save(event, action) {
     event.preventDefault();
+    if (busy) return;
     const filled = items.filter((i) => i.name.trim());
-    if (filled.length === 0) {
-      toast.error('กรุณาเพิ่มรายการที่ต้องการซื้ออย่างน้อย 1 รายการ');
-      return;
-    }
-    if (!form.category) {
-      toast.error('กรุณาเลือกหมวดของที่ขอซื้อ');
-      return;
-    }
-    if (stockCategory) {
-      const loose = filled.find((i) => !i.inventoryItemId);
-      if (loose) {
-        toast.error(`"${loose.name}" ยังไม่ได้เลือกสินค้าจากคลัง — หมวดนี้ต้องเลือกจากรายการทุกรายการ`);
-        return;
-      }
-    }
-    if (!form.businessLine) {
-      toast.error('กรุณาเลือกว่าค่าใช้จ่ายนี้เป็นของธุรกิจไหน');
-      return;
-    }
-    // บังคับเฉพาะตอนส่งขออนุมัติ — ฉบับร่างยังกรอกไม่ครบเป็นเรื่องปกติ
-    if (!asDraft && !form.vatMode) {
-      toast.error('กรุณาเลือกว่าราคาที่กรอกคิด VAT อย่างไร ก่อนส่งขออนุมัติ');
+    const submitting = action !== 'draft';
+
+    // ร่าง: ขอแค่ชื่อรายการ · ส่งขออนุมัติ: ตรวจครบชุดด้วยกติกาเดียวกับเซิร์ฟเวอร์
+    const problem = submitting
+      ? purchaseSubmitProblem({ ...form, items: filled })
+      : form.title.trim()
+        ? null
+        : 'กรุณากรอกชื่อรายการที่ขอซื้อ — ร่างต้องมีอย่างน้อยชื่อรายการ';
+    if (problem) {
+      toast.error(problem);
       return;
     }
 
-    setBusy(true);
+    setBusy(action);
     try {
-      const res = await fetch('/api/purchase', {
-        method: 'POST',
+      const res = await fetch(editing ? `/api/purchase/${initial.id}` : '/api/purchase', {
+        method: editing ? 'PUT' : 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...form, items: filled, submit: !asDraft, approveNow: !asDraft && approveNow }),
+        body: JSON.stringify({ ...form, items: filled, submit: submitting, approveNow: action === 'approve' }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(data.error ?? 'บันทึกไม่สำเร็จ');
         return;
       }
-      toast.success(asDraft ? 'บันทึกร่างแล้ว' : data.approved ? 'บันทึกและอนุมัติแล้ว' : 'ส่งใบขอซื้อแล้ว รออนุมัติ');
-      setForm({ ...EMPTY_FORM, companyId: form.companyId });
-      setItems([{ ...EMPTY_ITEM }]);
-      setOpen(false);
+      toast.success(
+        !submitting ? 'บันทึกร่างแล้ว — กลับมาแก้ไขได้ก่อนส่ง' : data.approved ? 'บันทึกและอนุมัติแล้ว' : 'ส่งใบขอซื้อแล้ว รออนุมัติ'
+      );
+      if (!editing) {
+        setForm({ ...EMPTY_FORM, companyId: form.companyId });
+        setItems([{ ...EMPTY_ITEM }]);
+        setOpen(false);
+      }
       router.push(`/purchase/${data.request.id}`);
       router.refresh();
     } catch {
       toast.error('ติดต่อเซิร์ฟเวอร์ไม่ได้');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -150,16 +164,25 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
   }
 
   return (
-    <form onSubmit={(e) => submit(e, false)} className="card">
+    // กด Enter ในช่องไหนก็ตาม = บันทึกร่าง ไม่ใช่ส่งขออนุมัติ
+    <form onSubmit={(e) => save(e, 'draft')} className="card">
       <div className="card-header">
         <h3 className="card-title flex items-center gap-2">
-          <ShoppingCart size={16} /> ใบขอซื้อใหม่
+          <ShoppingCart size={16} /> {editing ? `แก้ไขร่าง ${initial.prNumber}` : 'ใบขอซื้อใหม่'}
         </h3>
       </div>
 
       <div className="card-body space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          {companies.length > 1 ? (
+          {editing ? (
+            // บริษัทล็อกไว้ — เลขที่ PR ออกจากชุดเลขของบริษัทนี้ไปแล้ว
+            company ? (
+              <p className="sm:col-span-2 text-sm text-[var(--color-ink-soft)]">
+                ขอซื้อในนามบริษัท <span className="font-medium text-[var(--color-ink)]">{company.code} · {company.name}</span>
+                <span className="block text-xs text-[var(--color-ink-muted)]">เปลี่ยนบริษัทไม่ได้ เพราะออกเลขที่ใบไปแล้ว — ถ้าต้องการ ให้ยกเลิกร่างนี้แล้วสร้างใหม่</span>
+              </p>
+            ) : null
+          ) : companies.length > 1 ? (
             <div className="field sm:col-span-2">
               <label className="label" htmlFor="pr-company">
                 ขอซื้อในนามบริษัท <span className="text-[var(--color-danger)]">*</span>
@@ -476,24 +499,32 @@ export default function PurchaseCreate({ companies = [], defaultCompanyId, costL
           </div>
         </div>
 
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
+        <p className="text-xs text-[var(--color-ink-muted)] text-end">
+          ร่างกรอกแค่ชื่อรายการก็บันทึกได้ แล้วกลับมาแก้ทีหลัง — ช่องที่มี <span className="text-[var(--color-danger)]">*</span> ต้องครบก่อนส่งขออนุมัติ
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => (editing ? router.push(`/purchase/${initial.id}`) : setOpen(false))}
+          >
             ยกเลิก
           </button>
-          <button type="button" className="btn btn-secondary" onClick={(e) => submit(e, true)} disabled={busy}>
-            บันทึกร่าง
-          </button>
-          <button type="submit" className={canApprove ? 'btn btn-secondary' : 'btn btn-primary'} disabled={busy}>
-            {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
-            ส่งขออนุมัติ
+          <button type="button" className="btn btn-secondary" onClick={(e) => save(e, 'submit')} disabled={Boolean(busy)}>
+            {busy === 'submit' ? <LoaderCircle size={16} className="animate-spin" /> : null}
+            {editing ? 'บันทึกแล้วส่งขออนุมัติ' : 'ส่งขออนุมัติ'}
           </button>
           {/* ผู้มีสิทธิ์อนุมัติ (เจ้าของ/แอดมิน) ขอซื้อเอง — อนุมัติในตัว ไม่ต้องรอใคร */}
           {canApprove ? (
-            <button type="button" className="btn btn-primary" onClick={(e) => submit(e, false, true)} disabled={busy}>
-              {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
+            <button type="button" className="btn btn-secondary" onClick={(e) => save(e, 'approve')} disabled={Boolean(busy)}>
+              {busy === 'approve' ? <LoaderCircle size={16} className="animate-spin" /> : null}
               บันทึกและอนุมัติทันที
             </button>
           ) : null}
+          <button type="submit" className="btn btn-primary" disabled={Boolean(busy)}>
+            {busy === 'draft' ? <LoaderCircle size={16} className="animate-spin" /> : null}
+            บันทึกร่าง
+          </button>
         </div>
       </div>
     </form>
