@@ -15,6 +15,7 @@ import {
   UserCheck,
   Eye,
   EyeOff,
+  Link2,
 } from 'lucide-react';
 import { formatDateTimeTh } from '@/lib/thai';
 
@@ -144,16 +145,22 @@ export default function AccountPanel({ employeeId }) {
   }
 
   if (!data?.account?.hasAccount) {
+    const reload = async () => {
+      await load();
+      router.refresh();
+    };
     return (
-      <CreateAccountForm
-        employeeId={employeeId}
-        suggestion={data?.suggestion}
-        roles={data?.assignableRoles ?? []}
-        onCreated={async () => {
-          await load();
-          router.refresh();
-        }}
-      />
+      <div className="space-y-5">
+        {data?.linkableUsers?.length ? (
+          <LinkExistingForm employeeId={employeeId} users={data.linkableUsers} onLinked={reload} />
+        ) : null}
+        <CreateAccountForm
+          employeeId={employeeId}
+          suggestion={data?.suggestion}
+          roles={data?.assignableRoles ?? []}
+          onCreated={reload}
+        />
+      </div>
     );
   }
 
@@ -171,6 +178,78 @@ export default function AccountPanel({ employeeId }) {
         onToggle={togglePermission}
       />
     </div>
+  );
+}
+
+// ---------- ผูกกับบัญชีที่มีอยู่แล้ว --------------------------------------------
+
+/**
+ * ผูกพนักงานคนนี้กับบัญชีเข้าระบบที่มีอยู่ก่อนแล้ว (เช่นบัญชีเจ้าของระบบ/แอดมินที่ใช้ล็อกอินอยู่)
+ *
+ * รายชื่อมาจากเซิร์ฟเวอร์ — มีแต่บัญชีที่ยังไม่ผูกกับใคร และคนกดมีสิทธิ์ผูกได้จริง
+ */
+function LinkExistingForm({ employeeId, users, onLinked }) {
+  const [userId, setUserId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const picked = users.find((u) => u.id === userId);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!picked) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/employees/${employeeId}/account`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ linkUserId: picked.id }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        toast.error(body.error ?? 'ผูกบัญชีไม่สำเร็จ');
+        return;
+      }
+      toast.success(body.message ?? 'ผูกบัญชีแล้ว');
+      if (body.note) toast(body.note, { icon: 'ℹ️' });
+      await onLinked();
+    } catch {
+      toast.error('ติดต่อเซิร์ฟเวอร์ไม่ได้');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="rounded-lg border border-[var(--color-line)] p-4 space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold flex items-center gap-2">
+          <Link2 size={15} /> ผูกกับบัญชีที่มีอยู่แล้ว
+        </h3>
+        <p className="text-sm text-[var(--color-ink-muted)] mt-1">
+          ถ้าคนนี้มีบัญชีเข้าระบบอยู่แล้ว (เช่นบัญชีแอดมินที่ใช้ล็อกอิน) ให้เลือกผูกตรงนี้แทนการเปิดบัญชีใหม่ —
+          รหัสผ่านและตำแหน่งสิทธิ์ของบัญชีนั้นยังเหมือนเดิม
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="field flex-1 min-w-56 mb-0">
+          <label className="label" htmlFor="link-user">
+            บัญชีที่ยังไม่ได้ผูกกับพนักงาน
+          </label>
+          <select id="link-user" className="select" value={userId} onChange={(e) => setUserId(e.target.value)}>
+            <option value="">— เลือกบัญชี —</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.fullName} · {u.username ?? u.email} · {u.roleLabel}
+                {u.status === 'suspended' ? ' (ถูกระงับ)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button className="btn btn-primary btn-sm" disabled={busy || !picked}>
+          {busy ? <LoaderCircle size={14} className="animate-spin" /> : <Link2 size={15} />}
+          ผูกบัญชีนี้
+        </button>
+      </div>
+    </form>
   );
 }
 

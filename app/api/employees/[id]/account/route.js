@@ -1,5 +1,6 @@
 /**
  * GET   /api/employees/:id/account — สถานะบัญชีและสิทธิ์ของพนักงานคนนี้
+ * POST  /api/employees/:id/account — เปิดบัญชีใหม่ หรือ { linkUserId } ผูกบัญชีที่มีอยู่แล้ว
  * PATCH /api/employees/:id/account — { action: 'setPassword'|'suspend'|'activate'|'setPermission'|'clearPermission' }
  *
  * รวมงานจัดการบัญชีไว้ที่เดียว: ตั้งรหัสผ่านใหม่ ระงับ/คืนสิทธิ์การใช้งาน
@@ -61,6 +62,7 @@ export async function GET(request, { params }) {
             fullName: `${employee.firstName} ${employee.lastName}`.trim(),
           },
       // ตำแหน่งที่ผู้ดูแลคนนี้ตั้งให้คนอื่นได้จริง — คิดที่เซิร์ฟเวอร์ ไม่ใช่ให้หน้าจอเดา
+      linkableUsers: employee.user ? [] : await linkableUsers(session, employee),
       assignableRoles: ASSIGNABLE_ROLES.filter(
         (key) =>
           (ROLES[key]?.rank ?? 99) <= (ROLES[session.role]?.rank ?? 0) &&
@@ -102,6 +104,8 @@ export async function POST(request, { params }) {
 
   const { id } = await params;
   const body = await readJson(request);
+
+  if (body?.linkUserId) return linkExisting({ session, id, userId: String(body.linkUserId), request });
 
   const email = String(body?.email ?? '').trim().toLowerCase();
   const username = String(body?.username ?? '').trim().toLowerCase() || null;
@@ -390,6 +394,88 @@ async function clearPermission({ session, user, body, request }) {
   });
 
   return ok({ message: 'คืนค่าเป็นสิทธิ์ตามตำแหน่งแล้ว' });
+}
+
+// ---------- ผูกบัญชีที่มีอยู่แล้ว ---------------------------------------------
+
+/**
+ * บัญชีเข้าระบบที่ผูกกับพนักงานคนนี้ได้
+ *
+ * ใช้กับบัญชีที่มีอยู่ก่อนแล้วแต่ยังไม่ได้ผูกกับพนักงานคนไหน เช่นบัญชีเจ้าของระบบ
+ * ที่สร้างตอนติดตั้ง — ไม่ผูกแล้วเจ้าของบัญชีทำใบขอซื้อ ลา หรือลงเวลาไม่ได้
+ *
+ * กติกา (ตรวจซ้ำตอน POST):
+ *   - บริษัทเดียวกับพนักงาน และยังไม่ผูกกับใคร
+ *   - ไม่ใช่ผู้ตรวจบัญชี (คนนอก ไม่ใช่พนักงาน)
+ *   - ตำแหน่งไม่สูงกว่าคนกดผูก — ผูกแล้วคนดูแลพนักงานตั้งรหัสผ่านบัญชีนั้นได้
+ *     การให้แอดมินผูกบัญชีระดับบริหารจึงเท่ากับเปิดทางยึดบัญชีที่สูงกว่า
+ *     บัญชีเจ้าของระบบจึงผูกได้เฉพาะเจ้าของระบบเอง
+ */
+async function linkableUsers(session, employee) {
+  const rows = await prisma.user.findMany({
+    where: { companyId: employee.companyId, employee: null, role: { not: 'auditor' } },
+    select: { id: true, fullName: true, email: true, username: true, role: true, status: true },
+    orderBy: { fullName: 'asc' },
+  });
+  return rows
+    .filter((u) => canLink(session, u))
+    .map((u) => ({ ...u, roleLabel: ROLES[u.role]?.labelTh ?? u.role }));
+}
+
+function canLink(session, user) {
+  if (user.role === 'auditor') return false;
+  if (user.role === 'owner') return session.role === 'owner';
+  return (ROLES[user.role]?.rank ?? 99) <= (ROLES[session.role]?.rank ?? 0);
+}
+
+async function linkExisting({ session, id, userId, request }) {
+  try {
+    const employee = await load(id);
+    if (!employee) return notFound('ไม่พบข้อมูลพนักงาน');
+    if (!reachable(session, employee)) return forbidden();
+    if (employee.user) return conflict('พนักงานคนนี้มีบัญชีเข้าระบบอยู่แล้ว');
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { employee: { select: { id: true } } },
+    });
+    if (!user) return notFound('ไม่พบบัญชีนี้');
+    if (user.companyId !== employee.companyId) return badRequest('บัญชีนี้อยู่คนละบริษัทกับพนักงาน');
+    if (user.employee) return conflict('บัญชีนี้ผูกกับพนักงานคนอื่นอยู่แล้ว');
+    if (!canLink(session, user)) {
+      return forbidden(
+        user.role === 'owner'
+          ? 'บัญชีเจ้าของระบบผูกได้เฉพาะเจ้าของระบบเท่านั้น'
+          : 'ผูกบัญชีที่ตำแหน่งสูงกว่าตัวเองไม่ได้'
+      );
+    }
+
+    // ผูกเฉพาะเมื่อพนักงานยังว่างอยู่จริง — กันกดซ้ำหรือสองคนผูกพร้อมกัน
+    const done = await prisma.employee.updateMany({
+      where: { id: employee.id, userId: null },
+      data: { userId: user.id },
+    });
+    if (done.count === 0) return conflict('พนักงานคนนี้เพิ่งถูกผูกบัญชีไปแล้ว — โหลดหน้าใหม่');
+
+    await writeAudit({
+      session,
+      action: 'user.account.link',
+      entityType: 'user',
+      entityId: user.id,
+      after: { email: user.email, username: user.username, role: user.role, employeeCode: employee.employeeCode },
+      companyId: employee.companyId,
+      request,
+    });
+
+    const name = `${employee.firstName} ${employee.lastName}`.trim();
+    return ok({
+      message: `ผูกบัญชี ${user.username ?? user.email} กับ ${name} แล้ว`,
+      note: user.id === session.sub ? 'ถ้าเมนูยังไม่เห็นข้อมูลพนักงานของคุณ ให้ออกจากระบบแล้วเข้าใหม่' : undefined,
+    });
+  } catch (err) {
+    if (err?.code === 'P2002') return conflict('บัญชีนี้ผูกกับพนักงานคนอื่นอยู่แล้ว');
+    return routeError('[api/employees/:id/account POST link]', err);
+  }
 }
 
 // ---------- ตัวช่วย ----------------------------------------------------------
