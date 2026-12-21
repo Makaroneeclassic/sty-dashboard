@@ -4,9 +4,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ArrowLeft, LoaderCircle, Trash2 } from 'lucide-react';
+import { ArrowLeft, LoaderCircle, Pencil, Trash2, TriangleAlert } from 'lucide-react';
 import { apiJson } from '@/components/ShopKit';
-import { PURCHASE_STATUS, PURCHASE_PAY_METHODS, PURCHASE_PAY_LABELS } from '@/lib/goods-receipt';
+import { PURCHASE_STATUS, PURCHASE_PAY_METHODS, PURCHASE_PAY_LABELS, summarisePurchase } from '@/lib/goods-receipt';
 import PurchaseBillFiles from '@/components/PurchaseBillFiles';
 
 const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -21,6 +21,8 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
   const [busy, setBusy] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const canEditItems = canManage && !cancelled && !doc.sourceSystem;
   const isoDay = (v) => (v ? new Date(v).toISOString().slice(0, 10) : '');
   const [details, setDetails] = useState({ dueDate: isoDay(doc.dueDate), payToAccount: doc.payToAccount ?? '' });
   const detailsChanged = details.dueDate !== isoDay(doc.dueDate) || details.payToAccount !== (doc.payToAccount ?? '');
@@ -118,7 +120,25 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
         </div>
       ) : null}
 
+      {editing ? (
+        <EditItems
+          doc={doc}
+          onCancel={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            router.refresh();
+          }}
+        />
+      ) : (
       <div className="card">
+        {canEditItems ? (
+          <div className="card-header flex items-center justify-between gap-2">
+            <h3 className="card-title">รายการที่รับ</h3>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>
+              <Pencil size={14} /> แก้ไขจำนวน / ราคา
+            </button>
+          </div>
+        ) : null}
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -155,6 +175,7 @@ export default function PurchaseDetail({ doc, canManage, canPay }) {
           <Row label="ยอดตามบิล" value={money(doc.grandTotal)} bold />
         </div>
       </div>
+      )}
 
       <PurchaseBillFiles documentId={doc.id} />
 
@@ -231,6 +252,182 @@ function Row({ label, value, bold }) {
     <div className={`flex justify-between gap-4 ${bold ? 'font-semibold text-base' : ''}`}>
       <span>{label}</span>
       <span>{value}</span>
+    </div>
+  );
+}
+
+/**
+ * แก้จำนวน / ราคา / ส่วนลดที่ลงผิดในใบรับสินค้า — แสดงเป็นการ์ดทีละรายการให้ใช้บนมือถือได้
+ *
+ * ยอดใหม่คำนวณด้วย summarisePurchase ตัวเดียวกับเซิร์ฟเวอร์ คนแก้จึงเห็นยอดที่จะบันทึกจริง
+ * ก่อนกดบันทึก ถ้าแก้แล้วสต็อกติดลบ เซิร์ฟเวอร์ตอบ needsConfirm แล้วถามยืนยันอีกครั้ง
+ */
+function EditItems({ doc, onCancel, onSaved }) {
+  const [lines, setLines] = useState(() =>
+    doc.items.map((it) => ({
+      id: it.id,
+      name: it.name,
+      sku: it.item?.sku ?? '',
+      unitLabel: it.unitLabel,
+      quantity: String(Number(it.quantity)),
+      unitPrice: String(Number(it.unitPrice)),
+      discountAmount: Number(it.discountAmount) ? String(Number(it.discountAmount)) : '',
+      orig: { quantity: Number(it.quantity), unitPrice: Number(it.unitPrice), discountAmount: Number(it.discountAmount) },
+    }))
+  );
+  const [billDiscount, setBillDiscount] = useState(Number(doc.discountAmount) ? String(Number(doc.discountAmount)) : '');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [warning, setWarning] = useState(null);
+
+  const set = (id, key, value) => {
+    setWarning(null);
+    setLines((prev) => prev.map((l) => (l.id === id ? { ...l, [key]: value } : l)));
+  };
+  // ยอดใหม่โดยประมาณ — ใช้อัตรา VAT เดิมของใบ (ถอด/ไม่ถอดต้นทุนไม่กระทบยอดเงิน)
+  const sum = summarisePurchase({
+    items: lines.map((l) => ({ quantity: Number(l.quantity) || 0, unitPrice: Number(l.unitPrice) || 0, discountAmount: Number(l.discountAmount) || 0 })),
+    discountAmount: Number(billDiscount) || 0,
+    vatMode: doc.vatMode,
+    vatRate: Number(doc.vatRate),
+  });
+  const diff = Math.round((sum.grandTotal - Number(doc.grandTotal)) * 100) / 100;
+
+  async function save(confirmNegative = false) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/purchases/${doc.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'editItems',
+          reason: reason.trim(),
+          discountAmount: Number(billDiscount) || 0,
+          confirmNegative,
+          lines: lines.map((l) => ({ id: l.id, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), discountAmount: Number(l.discountAmount) || 0 })),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 409 && body.needsConfirm) {
+        setWarning(body.error);
+        return;
+      }
+      if (!res.ok) {
+        toast.error(body.error ?? 'บันทึกไม่สำเร็จ');
+        return;
+      }
+      toast.success('แก้ไขใบรับสินค้าแล้ว — สต็อกและยอดค้างจ่ายปรับตามแล้ว');
+      onSaved();
+    } catch {
+      toast.error('ติดต่อเซิร์ฟเวอร์ไม่ได้');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h3 className="card-title">แก้ไขจำนวน / ราคา</h3>
+      </div>
+      <div className="card-body space-y-3">
+        <ol className="space-y-3">
+          {lines.map((l, index) => {
+            const changed =
+              Number(l.quantity) !== l.orig.quantity ||
+              Number(l.unitPrice) !== l.orig.unitPrice ||
+              (Number(l.discountAmount) || 0) !== l.orig.discountAmount;
+            return (
+              <li key={l.id} className={`rounded-lg border p-3 space-y-2 ${changed ? 'border-[var(--color-warn)]' : 'border-[var(--color-line)]'}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-medium">{index + 1}. {l.name}</div>
+                    <div className="text-xs tnum text-[var(--color-ink-muted)]">
+                      {l.sku} · เดิม {l.orig.quantity.toLocaleString('th-TH')} {l.unitLabel} × {money(l.orig.unitPrice)}
+                    </div>
+                  </div>
+                  {lines.length > 1 ? (
+                    <button
+                      type="button"
+                      className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                      onClick={() => {
+                        setWarning(null);
+                        setLines((prev) => prev.filter((x) => x.id !== l.id));
+                      }}
+                      aria-label={`ลบ ${l.name} ออกจากใบ`}
+                      title="ไม่ได้รับสินค้านี้ — ลบออกจากใบ"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                  <label className="block">
+                    <span className="text-xs text-[var(--color-ink-muted)]">จำนวน ({l.unitLabel})</span>
+                    <input type="number" inputMode="decimal" min="0" step="0.01" className="input tnum text-end" value={l.quantity} onChange={(e) => set(l.id, 'quantity', e.target.value)} />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-[var(--color-ink-muted)]">ราคา/หน่วย</span>
+                    <input type="number" inputMode="decimal" min="0" step="0.01" className="input tnum text-end" value={l.unitPrice} onChange={(e) => set(l.id, 'unitPrice', e.target.value)} />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-[var(--color-ink-muted)]">ส่วนลด</span>
+                    <input type="number" inputMode="decimal" min="0" step="0.01" className="input tnum text-end" placeholder="0.00" value={l.discountAmount} onChange={(e) => set(l.id, 'discountAmount', e.target.value)} />
+                  </label>
+                  <div className="text-end">
+                    <span className="block text-xs text-[var(--color-ink-muted)]">รวม</span>
+                    <span className="block py-2 font-semibold tnum">
+                      {money((Number(l.quantity) || 0) * (Number(l.unitPrice) || 0) - (Number(l.discountAmount) || 0))}
+                    </span>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="grid gap-3 sm:grid-cols-2 items-start">
+          <label className="block">
+            <span className="text-xs text-[var(--color-ink-muted)]">ส่วนลดท้ายบิล</span>
+            <input type="number" inputMode="decimal" min="0" step="0.01" className="input tnum text-end" placeholder="0.00" value={billDiscount} onChange={(e) => { setWarning(null); setBillDiscount(e.target.value); }} />
+          </label>
+          <div className="text-sm tnum space-y-1">
+            <Row label="ยอดเดิม" value={money(doc.grandTotal)} />
+            <Row label="ยอดใหม่" value={money(sum.grandTotal)} bold />
+            {diff ? <Row label="ส่วนต่าง" value={`${diff > 0 ? '+' : ''}${money(diff)}`} /> : null}
+          </div>
+        </div>
+
+        <label className="block">
+          <span className="text-xs text-[var(--color-ink-muted)]">
+            เหตุผลที่แก้ <span className="text-[var(--color-danger)]">*</span>
+          </span>
+          <input className="input" placeholder="เช่น ลงจำนวนผิดจากบิล / ราคาตามบิลจริง" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+
+        <p className="text-xs text-[var(--color-ink-muted)]">
+          บันทึกแล้วสต็อก ต้นทุนเฉลี่ย และยอดค้างจ่ายปรับตามให้อัตโนมัติ
+          {doc.paymentTerm === 'cash' ? ' · ใบเงินสด: ยอดจ่ายเปลี่ยนตามยอดใหม่' : ''}
+        </p>
+
+        {warning ? (
+          <div className="rounded-lg border border-[var(--color-warn)] p-3 text-sm space-y-2">
+            <p className="flex items-start gap-2">
+              <TriangleAlert size={15} className="shrink-0 mt-0.5 text-[var(--color-warn)]" /> {warning}
+            </p>
+            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => save(true)}>
+              ยืนยันบันทึก ทั้งที่สต็อกติดลบ
+            </button>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel} disabled={busy}>ยกเลิก</button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy || !reason.trim() || !!warning} onClick={() => save(false)}>
+            {busy ? <LoaderCircle size={14} className="animate-spin" /> : null} บันทึกการแก้ไข
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
