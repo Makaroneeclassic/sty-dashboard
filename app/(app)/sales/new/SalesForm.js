@@ -14,6 +14,7 @@ import {
   composeAddress,
   bahtText,
   DEFAULT_QUOTATION_TERMS,
+  BLANK_DATE_DOC_TYPES,
 } from '@/lib/tax';
 import { UNIT_OPTIONS, UNIT_LIST_ID } from '@/lib/units';
 import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
@@ -26,6 +27,7 @@ function initialForm(doc) {
   if (!doc) {
     return {
       issueDate: toISODate(new Date()),
+      hideIssueDate: false,
       validUntil: '',
       dueDate: '',
       customerName: '',
@@ -53,6 +55,7 @@ function initialForm(doc) {
   const numOrBlank = (v) => (v == null ? '' : String(Number(v)));
   return {
     issueDate: date(doc.issueDate),
+    hideIssueDate: Boolean(doc.hideIssueDate),
     validUntil: date(doc.validUntil),
     dueDate: date(doc.dueDate),
     customerName: doc.customerName ?? '',
@@ -111,6 +114,8 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
   });
 
   const [docType, setDocType] = useState(initialDoc?.docType ?? defaultType);
+  // ใบเสนอราคา/ใบแจ้งหนี้เว้นวันที่ได้ — ใบกำกับภาษีกฎหมายบังคับวันที่
+  const canBlankDate = BLANK_DATE_DOC_TYPES.includes(docType);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
   const [items, setItems] = useState(() =>
@@ -780,7 +785,13 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
           <div className="grid grid-cols-2 gap-3">
             <div className="field">
               <label className="label" htmlFor="sd-issue">วันที่ออก</label>
-              <input id="sd-issue" type="date" className="input" value={form.issueDate} onChange={set('issueDate')} />
+              <input
+                id="sd-issue"
+                type="date"
+                className={`input ${canBlankDate && form.hideIssueDate ? 'opacity-50' : ''}`}
+                value={form.issueDate}
+                onChange={set('issueDate')}
+              />
             </div>
             <div className="field">
               <label className="label" htmlFor="sd-valid">
@@ -795,6 +806,23 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
               />
             </div>
           </div>
+          {canBlankDate ? (
+            <div className="-mt-1.5">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.hideIssueDate}
+                  onChange={(e) => setForm({ ...form, hideIssueDate: e.target.checked })}
+                />
+                ไม่ระบุวันที่บนเอกสาร (เว้นไว้เขียนเอง)
+              </label>
+              {form.hideIssueDate ? (
+                <p className="hint">
+                  พิมพ์ช่องวันที่เป็น ……/……/……{docType === 'invoice' ? ' (ครบกำหนดก็ว่างด้วย)' : ''} — วันที่ด้านบนยังใช้ในระบบสำหรับเลขที่และรายงาน
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="field">
             <label className="label" htmlFor="sd-vatmode">ภาษีมูลค่าเพิ่ม</label>

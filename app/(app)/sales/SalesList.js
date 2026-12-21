@@ -5,7 +5,7 @@ import { applyCompanyView } from '@/lib/company-filter';
 import { can } from '@/lib/rbac';
 import { PageHeader, Card, Stat, StatusBadge, EmptyState } from '@/components/ui';
 import { formatBaht, formatDateTh } from '@/lib/thai';
-import { SALES_DOC_TYPES, SALES_STATUS_LABEL } from '@/lib/tax';
+import { SALES_DOC_TYPES, SALES_STATUS_LABEL, blankIssueDate } from '@/lib/tax';
 import { BUSINESS_LINES } from '@/lib/business-line';
 import ExportButton from '@/components/ExportButton';
 import DeleteRecordButton from '@/components/DeleteRecordButton';
@@ -318,7 +318,12 @@ export default async function SalesList({ session, group, title, description, ta
                     <td className="max-w-56">
                       <span className="block truncate">{doc.customerName}</span>
                     </td>
-                    <td className="whitespace-nowrap">{formatDateTh(doc.issueDate)}</td>
+                    <td className="whitespace-nowrap">
+                      {formatDateTh(doc.issueDate)}
+                      {blankIssueDate(doc) ? (
+                        <span className="block text-xs text-[var(--color-ink-muted)]">ไม่พิมพ์วันที่</span>
+                      ) : null}
+                    </td>
                     <td className="num tnum">{doc.items.length}</td>
                     <td className="num tnum font-medium">{formatBaht(doc.netPayable)}</td>
                     <td>

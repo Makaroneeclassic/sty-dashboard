@@ -27,7 +27,7 @@
 import { prisma } from '@/lib/db';
 import { warrantyQr } from '@/lib/warranty';
 import { authorize } from '@/lib/session';
-import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2 } from '@/lib/tax';
+import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2, BLANK_DATE_DOC_TYPES } from '@/lib/tax';
 import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing, printCompanyOf } from '@/lib/pos';
 import { PRODUCT_TYPE } from '@/lib/shop';
 import { postStock } from '@/lib/stock-ledger';
@@ -202,6 +202,8 @@ export async function POST(request) {
           status: !bill.credit || creditPaid >= sum.grandTotal ? 'paid' : creditPaid > 0 ? 'partial' : 'sent',
           issueDate,
           dueDate: bill.credit ? new Date(issueDate.getTime() + creditDays * 86_400_000) : null,
+          // ขายเชื่อ (ไม่มีใบกำกับ) เลือกเว้นวันที่ไว้เขียนเองได้ — ใบกำกับภาษีกฎหมายบังคับวันที่
+          hideIssueDate: body.hideIssueDate === true && BLANK_DATE_DOC_TYPES.includes(bill.docType),
           issuerSnapshot: buildIssuerSnapshot(company),
           ...customer,
           partnerId: partner?.id ?? null,

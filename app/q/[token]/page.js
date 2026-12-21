@@ -128,7 +128,7 @@ export default async function PublicQuotationPage({ params }) {
  * ห้ามส่งทั้งแถว (หมายเหตุภายใน · IP ผู้เซ็น · hash ของลิงก์ · ผู้สร้าง)
  */
 const JPG_FIELDS = [
-  'docType', 'docNumber', 'issueDate', 'dueDate', 'validUntil',
+  'docType', 'docNumber', 'issueDate', 'hideIssueDate', 'dueDate', 'validUntil',
   'customerName', 'customerTaxId', 'customerBranch', 'customerAddress', 'customerPhone', 'contactPerson',
   'subtotal', 'discountAmount', 'vatMode', 'vatRate', 'vatBase', 'vatAmount', 'grandTotal',
   'withholdingAmount', 'netPayable', 'depositAmount', 'depositPercent', 'notes', 'terms',

@@ -19,6 +19,7 @@ import {
   buildIssuerSnapshot,
   defaultVatFor,
   SALES_DOC_TYPES,
+  BLANK_DATE_DOC_TYPES,
 } from '@/lib/tax';
 import { detectBusinessLine, isBusinessLine } from '@/lib/business-line';
 import { agentRate } from '@/lib/commission';
@@ -175,6 +176,7 @@ export async function POST(request) {
           issueDate,
           dueDate: body.dueDate ? new Date(`${body.dueDate}T00:00:00.000Z`) : null,
           validUntil: body.validUntil ? new Date(`${body.validUntil}T00:00:00.000Z`) : null,
+          hideIssueDate: body.hideIssueDate === true && BLANK_DATE_DOC_TYPES.includes(docType),
           issuerSnapshot: { ...buildIssuerSnapshot(company), ...(bank ?? {}) },
 
           customerName: body.customerName.trim(),

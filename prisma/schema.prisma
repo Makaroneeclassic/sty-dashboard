@@ -2736,6 +2736,9 @@ model SalesDocument {
   issueDate   DateTime       @db.Date
   dueDate     DateTime?      @db.Date
   validUntil  DateTime?      @db.Date // ใบเสนอราคายืนราคาถึงวันที่
+  /// พิมพ์ช่องวันที่ว่างไว้เขียนเอง (ใบเสนอราคา/ใบแจ้งหนี้เท่านั้น) — issueDate ยังเก็บไว้
+  /// ใช้ออกเลขที่ เรียงรายการ และรายงาน เอกสารที่กฎหมายบังคับวันที่ (ใบกำกับภาษี ฯลฯ) ไม่สนค่านี้
+  hideIssueDate Boolean      @default(false)
   /// วันที่ให้บริการ/ส่งมอบงาน — วันรับรู้รายได้ตามเกณฑ์คงค้าง (ดู lib/revenue.js)
   /// ว่าง = ใช้วันงานที่ผูกไว้ ถ้าไม่มีใช้วันที่ออกเอกสาร
   serviceDate DateTime?      @db.Date

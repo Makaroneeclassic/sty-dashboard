@@ -1,5 +1,5 @@
 import { formatBaht, formatDateTh } from '@/lib/thai';
-import { bahtText, SALES_DOC_TYPES, CUSTOMER_SIGN } from '@/lib/tax';
+import { bahtText, SALES_DOC_TYPES, CUSTOMER_SIGN, blankIssueDate, BLANK_DATE_TEXT } from '@/lib/tax';
 import { photoUrl } from '@/lib/photos';
 import { receivedSummary } from '@/lib/sales-received';
 
@@ -82,7 +82,8 @@ export default function DocumentView({ doc, signature, warranty = null }) {
             </div>
             <div>
               <dt>วันที่</dt>
-              <dd>{formatDateTh(doc.issueDate)}</dd>
+              {/* เว้นวันที่ไว้เขียนเอง — ครบกำหนดก็ว่างด้วย เพราะนับจากวันที่ที่ยังไม่รู้ */}
+              <dd>{blankIssueDate(doc) ? BLANK_DATE_TEXT : formatDateTh(doc.issueDate)}</dd>
             </div>
             {doc.validUntil ? (
               <div>
@@ -93,7 +94,7 @@ export default function DocumentView({ doc, signature, warranty = null }) {
             {doc.dueDate ? (
               <div>
                 <dt>ครบกำหนด</dt>
-                <dd>{formatDateTh(doc.dueDate)}</dd>
+                <dd>{blankIssueDate(doc) ? BLANK_DATE_TEXT : formatDateTh(doc.dueDate)}</dd>
               </div>
             ) : null}
           </dl>

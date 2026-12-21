@@ -21,7 +21,7 @@ import { reverseStock } from '@/lib/stock-ledger';
 import { SALES_ISSUE_VIA_POS, POS_ONLY_MESSAGE, posFromQuotation, posBillable } from '@/lib/pos';
 import { authorize, can, crossCompany } from '@/lib/session';
 import { generateOpaqueToken, sha256 } from '@/lib/auth';
-import { SALES_DOC_TYPES, CUSTOMER_SIGN_TYPES, summariseDocument } from '@/lib/tax';
+import { SALES_DOC_TYPES, CUSTOMER_SIGN_TYPES, summariseDocument, BLANK_DATE_DOC_TYPES } from '@/lib/tax';
 import { isBusinessLine } from '@/lib/business-line';
 import { agentRate } from '@/lib/commission';
 import { normaliseMode } from '@/lib/commission-tiers';
@@ -148,6 +148,7 @@ export async function PATCH(request, { params }) {
               issueDate: body.issueDate ? new Date(`${body.issueDate}T00:00:00.000Z`) : doc.issueDate,
               dueDate: body.dueDate ? new Date(`${body.dueDate}T00:00:00.000Z`) : null,
               validUntil: body.validUntil ? new Date(`${body.validUntil}T00:00:00.000Z`) : null,
+              hideIssueDate: body.hideIssueDate === true && BLANK_DATE_DOC_TYPES.includes(doc.docType),
 
               customerName: body.customerName.trim(),
               customerTaxId: body.customerTaxId?.trim() || null,

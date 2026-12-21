@@ -14,7 +14,7 @@ import CameraScanButton from '@/components/CameraScanButton';
 import { printSlip } from '@/components/slipPrinter';
 import SlipPrinterSettings from '@/components/SlipPrinterSettings';
 import { apiJson } from '@/components/ShopKit';
-import { summariseDocument } from '@/lib/tax';
+import { summariseDocument, BLANK_DATE_DOC_TYPES } from '@/lib/tax';
 import { POS_BILL_TYPES, PAYMENT_METHODS, RECEIPT_CSS, WALK_IN_NAME, receiptHtml, taxInvoiceMissing } from '@/lib/pos';
 
 /**
@@ -45,6 +45,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
       ? fromQuotation.suggestedBill
       : 'receipt'
   );
+  // ขายเชื่อ: เว้นวันที่บนบิลไว้เขียนเอง
+  const [hideDate, setHideDate] = useState(false);
   const [billDiscount, setBillDiscount] = useState(fromQuotation?.discountAmount ? String(fromQuotation.discountAmount) : '');
   const [method, setMethod] = useState('cash');
   const [received, setReceived] = useState('');
@@ -208,6 +210,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             discountAmount: Number(billDiscount) || 0,
             payment: bill.credit ? undefined : { method, received: method === 'cash' ? received : undefined },
             quotationId: quote?.id ?? undefined,
+            hideIssueDate: hideDate && BLANK_DATE_DOC_TYPES.includes(bill.docType),
           }),
         })
       );
@@ -223,6 +226,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
       setReceived('');
       setPartner(null);
       setBillType('receipt');
+      setHideDate(false);
       loadRecent();
     } catch (err) {
       toast.error(err.message);
@@ -534,9 +538,17 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
               ) : null}
 
               {bill.credit ? (
-                <p className="text-xs text-[var(--color-ink-muted)]">
-                  ขายเชื่อ — บันทึกเป็นลูกหนี้ ครบกำหนด {partner?.creditDays ?? 30} วัน
-                </p>
+                <div className="space-y-1.5">
+                  <p className="text-xs text-[var(--color-ink-muted)]">
+                    ขายเชื่อ — บันทึกเป็นลูกหนี้ ครบกำหนด {partner?.creditDays ?? 30} วัน
+                  </p>
+                  {BLANK_DATE_DOC_TYPES.includes(bill.docType) ? (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={hideDate} onChange={(e) => setHideDate(e.target.checked)} />
+                      ไม่ระบุวันที่บนบิล (เว้นไว้เขียนเอง)
+                    </label>
+                  ) : null}
+                </div>
               ) : (
                 <>
                   <div className="flex flex-wrap gap-1">
