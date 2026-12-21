@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import CostCenterSelect from '@/components/CostCenterSelect';
 import toast from 'react-hot-toast';
-import { Plus, Trash2, LoaderCircle, ShoppingCart, Package, X, TriangleAlert } from 'lucide-react';
+import { Plus, Trash2, LoaderCircle, ShoppingCart, Package, X } from 'lucide-react';
 import { formatBaht, toISODate } from '@/lib/thai';
 import { summarisePurchase, purchaseSubmitProblem, PRIORITY_LABEL, PURCHASE_VAT_MODES, PURCHASE_CATEGORIES } from '@/lib/purchase';
 import LookupInput, { ProductOption, PartnerOption } from '@/components/LookupInput';
@@ -225,7 +225,7 @@ export default function PurchaseCreate({
               })}
             </div>
             {stockCategory ? (
-              <p className="hint">หมวดนี้เป็นของเข้าคลัง — ทุกรายการต้องเลือกสินค้าจากคลัง (พิมพ์ชื่อแล้วเลือกจากรายการ)</p>
+              <p className="hint">หมวดนี้เป็นของเข้าคลัง — พิมพ์ชื่อแล้วเลือกจากคลัง ถ้าค้นไม่เจอ พิมพ์ชื่อเองได้เลย ระบบจะถือเป็น &quot;สินค้าใหม่&quot; แล้วเพิ่มรหัสสินค้าตอนรับของ</p>
             ) : null}
           </div>
 
@@ -381,8 +381,9 @@ export default function PurchaseCreate({
                       </button>
                     </div>
                   ) : stockCategory && item.name.trim() ? (
-                    <p className="mt-1 text-xs text-[var(--color-warn)] inline-flex items-center gap-1">
-                      <TriangleAlert size={12} /> ยังไม่ได้เลือกจากคลัง
+                    <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
+                      <span className="badge badge-info me-1.5">สินค้าใหม่</span>
+                      ยังไม่มีในคลัง — ถ้ามีอยู่แล้ว ให้เลือกจากรายการที่ขึ้นตอนพิมพ์
                     </p>
                   ) : null}
                 </div>

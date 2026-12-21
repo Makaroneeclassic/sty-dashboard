@@ -3,11 +3,12 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { LoaderCircle, PackagePlus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
+import { Link2, LoaderCircle, PackagePlus, Plus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
 import { ProductOption, PartnerOption } from '@/components/LookupInput';
 import useBarcodeScanner from '@/components/useBarcodeScanner';
 import CameraScanButton from '@/components/CameraScanButton';
 import PurchaseBillFiles, { uploadBillFiles } from '@/components/PurchaseBillFiles';
+import NewProductDialog from '@/components/NewProductDialog';
 import { Field, apiJson } from '@/components/ShopKit';
 import { summarisePurchase, PURCHASE_PAY_METHODS } from '@/lib/goods-receipt';
 import { useEffect } from 'react';
@@ -16,7 +17,7 @@ const money = (n) => Number(n ?? 0).toLocaleString('th-TH', { minimumFractionDig
 const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
 let seq = 0;
 
-export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) {
+export default function ReceiveForm({ vatRegistered, vatRate, prefill = null, canCreateProduct = false, showCost = false, groups = [] }) {
   const router = useRouter();
   const [supplier, setSupplier] = useState(null);
   /** รูปบิลที่เลือกไว้ก่อนบันทึก — อัปโหลดหลังได้เลขที่ใบ */
@@ -27,6 +28,9 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
   // เปิดจากใบขอซื้อ — รายการตั้งต้นจากใบนั้น (หน้า /purchases/new?fromPr=)
   const [lines, setLines] = useState(() => (prefill?.lines ?? []).map((l) => ({ ...l, key: `p${(seq += 1)}`, discountAmount: 0 })));
   const [busy, setBusy] = useState(false);
+  // สินค้าใหม่จากใบขอซื้อที่กำลังจัดการ: { key, mode: 'create' | 'link' }
+  const [resolving, setResolving] = useState(null);
+  const unresolved = lines.filter((l) => !l.itemId);
   const scanRef = useRef(null);
   const setH = (k) => (e) => setHead((h) => ({ ...h, [k]: e.target.value }));
 
@@ -79,6 +83,11 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
   useBarcodeScanner({ onScan: lookup, inputRef: scanRef });
 
   const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  /** สินค้าใหม่ได้รหัสแล้ว (สร้างใหม่หรือผูกกับที่มี) — คงจำนวน/ราคาที่กรอกไว้ */
+  const resolveLine = (key, item) => {
+    setLine(key, { itemId: item.id, sku: item.sku, name: item.name, unit: item.unit, isNew: false, resolvedFromNew: true });
+    setResolving(null);
+  };
   const sum = useMemo(
     () =>
       summarisePurchase(
@@ -91,6 +100,7 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
   async function submit() {
     if (!supplier) return toast.error('เลือกผู้จำหน่ายก่อน');
     if (!lines.length) return toast.error('ยังไม่มีสินค้า');
+    if (unresolved.length) return toast.error(`ยังมีสินค้าใหม่ ${unresolved.length} รายการที่ยังไม่ได้เพิ่มรหัสสินค้า`);
     setBusy(true);
     try {
       const { doc } = await apiJson(
@@ -101,7 +111,8 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
             supplierId: supplier.id,
             ...head,
             payment: head.paymentTerm === 'cash' ? { method: head.method, reference: head.reference } : undefined,
-            lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount })),
+            lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount, prItemId: l.prItemId })),
+            fromPrId: prefill?.prId,
           }),
         })
       );
@@ -185,9 +196,41 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
                     <tr key={l.key}>
                       <td>
                         <div className="font-medium">{l.name}</div>
-                        <div className="text-xs tnum text-[var(--color-ink-muted)]">
-                          {l.sku} · ต้นทุนเข้าคลัง {money(sum.lines[i]?.unitCost)}/{l.unit}
-                        </div>
+                        {l.itemId ? (
+                          <div className="text-xs tnum text-[var(--color-ink-muted)]">
+                            {l.resolvedFromNew ? <span className="badge badge-ok me-1.5">เพิ่มรหัสแล้ว</span> : null}
+                            {l.sku} · ต้นทุนเข้าคลัง {money(sum.lines[i]?.unitCost)}/{l.unit}
+                          </div>
+                        ) : (
+                          <div className="mt-1 space-y-1.5">
+                            <div className="text-xs text-[var(--color-ink-muted)]">
+                              <span className="badge badge-info me-1.5">สินค้าใหม่จากใบขอซื้อ</span>
+                              {l.spec ? <span className="whitespace-pre-line">{l.spec}</span> : 'ยังไม่มีรหัสสินค้าในระบบ'}
+                            </div>
+                            {resolving?.key === l.key && resolving.mode === 'link' ? (
+                              <div className="flex items-start gap-1">
+                                <div className="flex-1 min-w-0">
+                                  <ItemSearch onPick={(it) => resolveLine(l.key, it)} autoFocus placeholder="ค้นสินค้าที่มีอยู่ในระบบ" />
+                                </div>
+                                <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => setResolving(null)} aria-label="ปิดการค้นหา"><X size={14} /></button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1">
+                                {canCreateProduct ? (
+                                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setResolving({ key: l.key, mode: 'create' })}>
+                                    <Plus size={14} /> สร้างสินค้าใหม่
+                                  </button>
+                                ) : null}
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setResolving({ key: l.key, mode: 'link' })}>
+                                  <Link2 size={14} /> ผูกกับสินค้าที่มีอยู่
+                                </button>
+                              </div>
+                            )}
+                            {!canCreateProduct ? (
+                              <p className="text-xs text-[var(--color-ink-muted)]">คุณไม่มีสิทธิ์เพิ่มสินค้า — ให้ผู้ที่มีสิทธิ์เพิ่มที่หน้าสินค้าก่อน แล้วกด &quot;ผูกกับสินค้าที่มีอยู่&quot;</p>
+                            ) : null}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <input type="number" min="0" step="any" className="input h-8 text-end tnum" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: Math.max(0, Number(e.target.value) || 0) })} />
@@ -212,6 +255,20 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
           </div>
         </div>
       </div>
+
+      {resolving?.mode === 'create' ? (
+        <NewProductDialog
+          groups={groups}
+          showCost={showCost}
+          refreshOnCreate={false}
+          initial={(() => {
+            const l = lines.find((x) => x.key === resolving.key);
+            return l ? { name: l.name, unit: l.unit } : null;
+          })()}
+          onClose={() => setResolving(null)}
+          onCreated={(item) => resolveLine(resolving.key, item)}
+        />
+      ) : null}
 
       <div className="space-y-4">
         <div className="card">
@@ -281,7 +338,12 @@ export default function ReceiveForm({ vatRegistered, vatRate, prefill = null }) 
             </label>
             <textarea className="input min-h-14 text-sm" placeholder="หมายเหตุ" value={head.note} onChange={setH('note')} />
             <PurchaseBillFiles compact pending={billFiles} onPendingChange={setBillFiles} />
-            <button type="button" className="btn btn-primary w-full h-11" onClick={submit} disabled={busy || !supplier || !lines.length}>
+            {unresolved.length ? (
+              <p className="text-xs text-[var(--color-warn)]">
+                ยังมีสินค้าใหม่ {unresolved.length} รายการที่ต้องเพิ่มรหัสสินค้าก่อนบันทึก (หรือกดถังขยะถ้าไม่ได้รับ)
+              </p>
+            ) : null}
+            <button type="button" className="btn btn-primary w-full h-11" onClick={submit} disabled={busy || !supplier || !lines.length || unresolved.length > 0}>
               {busy ? <LoaderCircle size={16} className="animate-spin" /> : <PackagePlus size={16} />} บันทึกรับสินค้า
             </button>
           </div>
@@ -332,7 +394,7 @@ function SupplierPicker({ value, onChange }) {
   );
 }
 
-function ItemSearch({ onPick }) {
+function ItemSearch({ onPick, autoFocus = false, placeholder = 'หรือค้นด้วยชื่อสินค้า' }) {
   const [q, setQ] = useState('');
   const [items, setItems] = useState([]);
   useEffect(() => {
@@ -346,7 +408,7 @@ function ItemSearch({ onPick }) {
   return (
     <div className="relative">
       <Search size={14} className="absolute start-2.5 top-[1.15rem] -translate-y-1/2 text-[var(--color-ink-muted)]" />
-      <input className="input h-9 ps-8 w-full" placeholder="หรือค้นด้วยชื่อสินค้า" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="input h-9 ps-8 w-full" autoFocus={autoFocus} placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
       {items.length ? (
         <ul className="absolute z-20 mt-1 w-full max-h-80 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] shadow-lg divide-y divide-[var(--color-line)]">
           {items.map((it) => (

@@ -69,7 +69,7 @@ export async function POST(request) {
     if (!(quantity > 0)) return badRequest(`รายการที่ ${i + 1}: จำนวนต้องมากกว่า 0`);
     if (!(unitPrice >= 0)) return badRequest(`รายการที่ ${i + 1}: ราคาไม่ถูกต้อง`);
     if (!(discountAmount >= 0) || discountAmount > quantity * unitPrice) return badRequest(`รายการที่ ${i + 1}: ส่วนลดไม่ถูกต้อง`);
-    lines.push({ itemId: l.itemId, quantity: round2(quantity), unitPrice: round2(unitPrice), discountAmount: round2(discountAmount) });
+    lines.push({ itemId: l.itemId, quantity: round2(quantity), unitPrice: round2(unitPrice), discountAmount: round2(discountAmount), prItemId: isUuid(l?.prItemId) ? l.prItemId : null });
   }
   const paymentTerm = body?.paymentTerm === 'cash' ? 'cash' : 'credit';
   const vatMode = ['inclusive', 'exclusive', 'none'].includes(body?.vatMode) ? body.vatMode : 'none';
@@ -159,6 +159,17 @@ export async function POST(request) {
         averageCost: true,
         lines: sum.lines.map((l) => ({ itemId: l.itemId, delta: l.quantity, unitCost: l.unitCost, movement: 'receive' })),
       });
+      // สินค้าใหม่จากใบขอซื้อที่เพิ่งได้รหัส — ผูกกลับไปที่รายการในใบขอซื้อ (เฉพาะที่ยังไม่ผูก)
+      // เปิดใบขอซื้อทีหลังจะเห็นรหัสสินค้า และสร้างใบรับรอบถัดไปไม่ต้องทำซ้ำ
+      if (isUuid(body?.fromPrId)) {
+        for (const l of lines) {
+          if (!l.prItemId) continue;
+          await tx.purchaseRequestItem.updateMany({
+            where: { id: l.prItemId, requestId: body.fromPrId, inventoryItemId: null, request: { companyId } },
+            data: { inventoryItemId: l.itemId },
+          });
+        }
+      }
       return saved;
     });
 

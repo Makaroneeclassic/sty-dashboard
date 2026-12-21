@@ -19,6 +19,8 @@ import {
   PURCHASE_VAT_MODES,
   purchaseCategoryLabel,
   paymentDueState,
+  isStockCategory,
+  isNewPurchaseItem,
 } from '@/lib/purchase';
 import PurchaseActions from './PurchaseActions';
 import { resolveRequesterId } from '@/lib/purchase-input';
@@ -137,7 +139,7 @@ export default async function PurchaseDetailPage({ params }) {
         {['approved', 'ordered', 'received'].includes(row.status) &&
         row.companyId === session.companyId &&
         can(session, 'receiving.manage') &&
-        row.items.some((i) => i.inventoryItemId) ? (
+        (row.items.some((i) => i.inventoryItemId) || isStockCategory(row.category)) ? (
           <Link href={`/purchases/new?fromPr=${row.id}`} className="btn btn-secondary btn-sm mt-2">
             <PackagePlus size={15} /> สร้างใบรับสินค้า (เพิ่มสต็อก)
           </Link>
@@ -269,6 +271,12 @@ export default async function PurchaseDetailPage({ params }) {
                   <tr key={i.id}>
                     <td>
                       <span className="font-medium">{i.name}</span>
+                      {isNewPurchaseItem(row.category, i) ? (
+                        <span className="block text-xs text-[var(--color-ink-muted)]">
+                          <span className="badge badge-info text-[0.625rem] py-0 me-1.5">สินค้าใหม่</span>
+                          ยังไม่มีในคลัง — เพิ่มรหัสสินค้าตอนรับของ
+                        </span>
+                      ) : null}
                       {stock.get(i.inventoryItemId) ? (
                         <span className="block text-xs text-[var(--color-ink-muted)] tnum">
                           <span className="badge badge-ok text-[0.625rem] py-0 me-1.5">{stock.get(i.inventoryItemId).sku}</span>
