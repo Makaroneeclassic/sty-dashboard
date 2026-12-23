@@ -11,6 +11,7 @@
  *   payment?: { method: 'cash'|'transfer'|'promptpay'|'card', received?: number, reference? }
  *   note?: string,
  *   quotationId?: uuid                                   // เปิดบิลจากใบเสนอราคา (หักมัดจำที่รับไว้ · ปิดใบเสนอราคา)
+ *   replacesId?: uuid, replaceReason?: string            // แก้ไขบิล: ยกเลิกบิลนี้แล้วออกใหม่แทน (lib/pos-reissue.js)
  * }
  *
  * ทุกอย่างอยู่ในทรานแซกชันเดียว: ออกเลขใบ (คำนำหน้าตามข้อมูลบริษัท) → บันทึกบิล + รายการ
@@ -30,7 +31,8 @@ import { authorize } from '@/lib/session';
 import { nextDocNumber, summariseDocument, buildIssuerSnapshot, round2, BLANK_DATE_DOC_TYPES } from '@/lib/tax';
 import { POS_BILL_TYPES, POS_BUSINESS_LINE, PAYMENT_METHODS, WALK_IN_NAME, taxInvoiceMissing, printCompanyOf } from '@/lib/pos';
 import { PRODUCT_TYPE } from '@/lib/shop';
-import { postStock } from '@/lib/stock-ledger';
+import { postStock, reverseStock } from '@/lib/stock-ledger';
+import { reissueProblem, REISSUE_INCLUDE } from '@/lib/pos-reissue';
 import { writeAudit } from '@/lib/audit';
 import { ok, created, badRequest, forbidden, readJson, routeError, isUuid } from '@/lib/json';
 
@@ -127,6 +129,18 @@ export async function POST(request) {
     }
     if (bill.credit && !partner) return badRequest('ขายเชื่อต้องเลือกลูกค้าก่อน');
 
+    // ---- แก้ไขบิล: ยกเลิกบิลเดิมแล้วออกใหม่ ---------------------------------
+    let original = null;
+    if (body?.replacesId) {
+      if (quotation) return badRequest('แก้ไขบิลพร้อมเปิดจากใบเสนอราคาไม่ได้');
+      original = isUuid(body.replacesId)
+        ? await prisma.salesDocument.findFirst({ where: { id: body.replacesId, companyId }, include: REISSUE_INCLUDE })
+        : null;
+      const problem = reissueProblem(session, original);
+      if (problem) return badRequest(problem);
+    }
+    const replaceReason = String(body?.replaceReason ?? '').trim().slice(0, 300) || 'ลูกค้าเพิ่ม/แก้รายการ';
+
     // ---- ข้อมูลลูกค้าบนบิล (snapshot) -------------------------------------
     const c = body?.customer ?? {};
     const addr = partner?.addresses?.[0];
@@ -170,7 +184,14 @@ export async function POST(request) {
     if (sum.grandTotal <= 0) return badRequest('ยอดสุทธิต้องมากกว่า 0');
 
     // เงินมัดจำที่รับไว้ที่ใบเสนอราคา — นับเป็นเงินที่ชำระแล้วของบิลนี้ (เงินจริงบันทึกอยู่ที่ใบเสนอราคา)
-    const deposit = quotation ? Math.min(round2(Number(quotation.paidAmount ?? 0)), sum.grandTotal) : 0;
+    // แก้ไขบิล: เงินที่จ่ายไว้ในบิลเดิมย้ายมานับในบิลนี้ (แถวรับชำระย้ายตามมาด้วย)
+    const carried = original ? round2(Number(original.paidAmount ?? 0)) : 0;
+    if (original && carried > sum.grandTotal) {
+      return badRequest(
+        `ยอดบิลใหม่ ${sum.grandTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท น้อยกว่าที่ลูกค้าจ่ายไปแล้ว ${carried.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท — ถ้าลูกค้าคืนของ ให้ใช้ "รับคืนสินค้า" ที่บิลเดิม`
+      );
+    }
+    const deposit = quotation ? Math.min(round2(Number(quotation.paidAmount ?? 0)), sum.grandTotal) : carried;
     const due = round2(sum.grandTotal - deposit);
 
     // ---- การชำระ (บิลเงินสด) -----------------------------------------------
@@ -193,6 +214,24 @@ export async function POST(request) {
     const note = String(body?.note ?? '').trim().slice(0, 500) || null;
 
     const doc = await prisma.$transaction(async (tx) => {
+      // แก้ไขบิล: ยกเลิกบิลเดิมก่อน (กันสองเครื่องแก้บิลเดียวกันพร้อมกัน) แล้วคืนสต็อก
+      if (original) {
+        const voided = await tx.salesDocument.updateMany({
+          where: { id: original.id, status: { not: 'cancelled' } },
+          data: { status: 'cancelled', stockPosted: false, shareEnabled: false, shareTokenHash: null },
+        });
+        if (!voided.count) throw Object.assign(new Error('x'), { userMessage: `บิล ${original.docNumber} เพิ่งถูกยกเลิกหรือแก้ไปแล้ว — ตรวจที่รายการบิลล่าสุด` });
+        if (original.stockPosted) {
+          await reverseStock(tx, {
+            companyId,
+            sourceDocType: 'sales_document',
+            sourceDocId: original.id,
+            reference: `แก้ไขบิล ${original.docNumber}`,
+            note: replaceReason,
+            createdById: session.sub,
+          });
+        }
+      }
       const docNumber = await nextDocNumber(tx, { company, docType: bill.docType, issueDate: now });
       const saved = await tx.salesDocument.create({
         data: {
@@ -220,7 +259,7 @@ export async function POST(request) {
           paymentRef: String(body?.payment?.reference ?? '').trim().slice(0, 120) || null,
           paidAt: bill.credit ? null : now,
           notes: company.paymentNote ?? null,
-          internalNotes: [note, quotation && deposit > 0 ? `หักมัดจำ ${deposit.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ที่รับไว้ใน${quotation.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'} ${quotation.docNumber}` : null].filter(Boolean).join('\n') || null,
+          internalNotes: [note, original ? `แทนบิล ${original.docNumber} (ยกเลิกแล้ว) — ${replaceReason}${carried > 0 ? ` · ยกยอดที่จ่ายไว้ ${carried.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท` : ''}` : null, quotation && deposit > 0 ? `หักมัดจำ ${deposit.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท ที่รับไว้ใน${quotation.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'} ${quotation.docNumber}` : null].filter(Boolean).join('\n') || null,
           convertedFromId: quotation?.id ?? null,
           businessLine: POS_BUSINESS_LINE,
           stockPosted: true,
@@ -243,6 +282,17 @@ export async function POST(request) {
         },
         include: { items: { orderBy: { sortOrder: 'asc' }, include: { item: { select: { sku: true } } } } },
       });
+
+      if (original) {
+        // เงิน รูปใบรับประกัน และงานติดตามของบิลเดิม ย้ายมาอยู่กับบิลใหม่
+        await tx.salesPayment.updateMany({ where: { documentId: original.id }, data: { documentId: saved.id } });
+        await tx.salesWarrantyPhoto.updateMany({ where: { documentId: original.id }, data: { documentId: saved.id } });
+        await tx.salesFollowUp.updateMany({ where: { documentId: original.id }, data: { documentId: saved.id } });
+        await tx.salesDocument.update({
+          where: { id: original.id },
+          data: { internalNotes: [original.internalNotes, `ยกเลิก: แก้ไขบิล — ออกใหม่เป็น ${saved.docNumber} (${replaceReason})`].filter(Boolean).join('\n') },
+        });
+      }
 
       if (!bill.credit && due > 0) {
         await tx.salesPayment.create({
@@ -289,6 +339,18 @@ export async function POST(request) {
       return saved;
     });
 
+    if (original) {
+      await writeAudit({
+        session,
+        action: 'pos.reissue',
+        entityType: 'sales_document',
+        entityId: original.id,
+        before: { docNumber: original.docNumber, grandTotal: Number(original.grandTotal), docType: original.docType },
+        after: { replacedBy: doc.docNumber, grandTotal: sum.grandTotal, docType: bill.docType, carried, reason: replaceReason },
+        companyId,
+        request,
+      });
+    }
     await writeAudit({
       session,
       action: 'pos.sale',
@@ -301,7 +363,7 @@ export async function POST(request) {
 
     // QR หน้ารับประกัน — ขึ้นเมื่อแนบรูปใบรับประกันแล้ว (บิลเพิ่งออกยังไม่มี → แนบแล้วกด "พิมพ์สลิป" อีกครั้ง)
     const warrantyQrSvg = (await warrantyQr(doc, { onlyWithPhotos: true }).catch(() => null))?.svg ?? null;
-    return created({ doc: { ...doc, warrantyQrSvg, printCompany: printCompanyOf(company) }, received, change, depositApplied: deposit, due });
+    return created({ doc: { ...doc, warrantyQrSvg, printCompany: printCompanyOf(company) }, received, change, depositApplied: deposit, due, replaced: original?.docNumber ?? null });
   } catch (err) {
     if (err?.userMessage) return badRequest(err.userMessage);
     return routeError('[api/pos/sales POST]', err);

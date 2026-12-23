@@ -47,6 +47,8 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
   );
   // ขายเชื่อ: เว้นวันที่บนบิลไว้เขียนเอง
   const [hideDate, setHideDate] = useState(false);
+  // แก้ไขบิล (quote.replacing) — เหตุผลที่บันทึกลงบิลเดิม/บิลใหม่
+  const [replaceReason, setReplaceReason] = useState('ลูกค้าเพิ่มรายการ');
   const [billDiscount, setBillDiscount] = useState(fromQuotation?.discountAmount ? String(fromQuotation.discountAmount) : '');
   const [method, setMethod] = useState('cash');
   const [received, setReceived] = useState('');
@@ -209,7 +211,9 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount, description: l.description || undefined })),
             discountAmount: Number(billDiscount) || 0,
             payment: bill.credit ? undefined : { method, received: method === 'cash' ? received : undefined },
-            quotationId: quote?.id ?? undefined,
+            quotationId: quote && !quote.replacing ? quote.id : undefined,
+            replacesId: quote?.replacing ? quote.id : undefined,
+            replaceReason: quote?.replacing ? replaceReason : undefined,
             hideIssueDate: hideDate && BLANK_DATE_DOC_TYPES.includes(bill.docType),
           }),
         })
@@ -220,7 +224,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
         setQuote(null);
         router.replace('/pos', { scroll: false });
       }
-      if (autoPrint) printReceipt(data.doc, { received: data.received, change: data.change, deposit: data.depositApplied });
+      if (autoPrint) printReceipt(data.doc, { received: data.received, change: data.change, deposit: data.depositApplied, depositLabel: data.replaced ? `ชำระแล้วในบิลเดิม ${data.replaced}` : undefined });
       setLines([]);
       setBillDiscount('');
       setReceived('');
@@ -298,11 +302,18 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
       {quote ? (
         <div className="rounded-xl border border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)] px-4 py-3 space-y-2 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              กำลังเปิดบิลจาก{quote.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'}{' '}
-              <Link href={`/sales/${quote.id}`} className="font-semibold underline tnum">{quote.docNumber}</Link>
-              {' '}— ตรวจรายการ แก้จำนวน/ราคาได้ แล้วชำระเงินตามปกติ
-            </span>
+            {quote.replacing ? (
+              <span>
+                กำลังแก้ไขบิล <Link href={`/sales/${quote.id}`} className="font-semibold underline tnum">{quote.docNumber}</Link>
+                {' '}— เพิ่ม/แก้รายการ แล้วกดชำระ ระบบจะยกเลิกบิลเดิมและออกบิลใหม่ (เลขใหม่) ให้ · เก็บบิลเดิมคืนจากลูกค้า
+              </span>
+            ) : (
+              <span>
+                กำลังเปิดบิลจาก{quote.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'}{' '}
+                <Link href={`/sales/${quote.id}`} className="font-semibold underline tnum">{quote.docNumber}</Link>
+                {' '}— ตรวจรายการ แก้จำนวน/ราคาได้ แล้วชำระเงินตามปกติ
+              </span>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -314,10 +325,20 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                 router.replace('/pos', { scroll: false });
               }}
             >
-              ยกเลิก ไม่เปิดบิลจากใบนี้
+              {quote.replacing ? 'ไม่แก้บิลนี้' : 'ยกเลิก ไม่เปิดบิลจากใบนี้'}
             </button>
           </div>
-          {quote.paidAmount > 0 ? (
+          {quote.replacing ? (
+            <>
+              {quote.paidAmount > 0 ? (
+                <p>ลูกค้าจ่ายไว้ในบิลเดิมแล้ว <b className="tnum">{money(quote.paidAmount)}</b> บาท — รับเพิ่มเฉพาะส่วนต่าง</p>
+              ) : null}
+              <label className="flex flex-wrap items-center gap-2">
+                <span>เหตุผลที่แก้</span>
+                <input className="input h-8 flex-1 min-w-48" value={replaceReason} maxLength={300} onChange={(e) => setReplaceReason(e.target.value)} />
+              </label>
+            </>
+          ) : quote.paidAmount > 0 ? (
             <p>รับเงิน{quote.docType === 'invoice' ? 'ตามใบแจ้งหนี้' : 'มัดจำ'}ไว้แล้ว <b className="tnum">{money(quote.paidAmount)}</b> บาท — ระบบหักจากยอดที่ต้องรับให้</p>
           ) : null}
           {quote.unlinked.length ? (
@@ -471,6 +492,12 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             canVoid={canVoid}
             onReturn={(d) => setReturning(d)}
             onChanged={loadRecent}
+            onEdit={(d) => {
+              // เปิดหน้าแก้บิล = ตะกร้าปัจจุบันถูกแทนที่ด้วยรายการของบิลนั้น
+              if (lines.length && !window.confirm(`ตะกร้าที่ยิงไว้จะถูกล้าง แล้วโหลดรายการของบิล ${d.docNumber} มาแก้ — ทำต่อไหม?`)) return;
+              // โหลดหน้าใหม่ทั้งหน้า — ตะกร้าเริ่มจากข้อมูลบิลนั้น (state เดิมไม่ค้าง)
+              window.location.assign(`/pos?replace=${d.id}`);
+            }}
           />
         </div>
 
@@ -484,7 +511,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
                 {Object.values(POS_BILL_TYPES)
                   .filter((b) => !b.tax || company.vatRegistered)
                   // เปิดจากใบแจ้งหนี้ = ลูกค้ามาจ่ายตามใบแจ้งหนี้ ออกได้แต่ใบเสร็จ (ขายเชื่อซ้ำไม่ได้)
-                  .filter((b) => !(quote?.docType === 'invoice' && b.credit))
+                  .filter((b) => !(quote && !quote.replacing && quote.docType === 'invoice' && b.credit))
                   .map((b) => (
                     <button
                       key={b.docType}
@@ -529,7 +556,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
               </div>
               {deposit > 0 ? (
                 <dl className="space-y-1 text-sm tnum">
-                  <Row label="หักเงินมัดจำที่รับไว้" value={`-${money(deposit)}`} />
+                  <Row label={quote?.replacing ? 'ชำระแล้วในบิลเดิม' : 'หักเงินมัดจำที่รับไว้'} value={`-${money(deposit)}`} />
                   <div className="flex justify-between font-semibold">
                     <dt>{bill.credit ? 'ค้างชำระ' : 'ต้องรับเพิ่ม'}</dt>
                     <dd>{money(due)}</dd>
@@ -637,7 +664,11 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
             <div className="text-xl font-semibold tnum">{result.doc.docNumber}</div>
             <div className="text-sm tnum">ยอด {money(result.doc.grandTotal)}</div>
             {Number(result.change) > 0 ? <div className="text-3xl font-bold tnum">ทอน {money(result.change)}</div> : null}
-            {result.quotation ? (
+            {result.replaced ? (
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                แทนบิล <span className="tnum">{result.replaced}</span> (ยกเลิกแล้ว){result.depositApplied > 0 ? ` · ยกยอดที่จ่ายไว้ ${money(result.depositApplied)}` : ''} — เก็บบิลเดิมคืนจากลูกค้า
+              </p>
+            ) : result.quotation ? (
               <p className="text-xs text-[var(--color-ink-muted)]">
                 ออกจาก{result.quotation.docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสนอราคา'}{' '}
                 <Link href={`/sales/${result.quotation.id}`} className="underline tnum">{result.quotation.docNumber}</Link>
@@ -645,7 +676,7 @@ export default function PosTerminal({ company, cashierName, canCreatePartner, ca
               </p>
             ) : null}
             <div className="flex gap-2 justify-center pt-2">
-              <button type="button" className="btn btn-secondary" onClick={() => printLatest(result.doc, { received: result.received, change: result.change, deposit: result.depositApplied })}>
+              <button type="button" className="btn btn-secondary" onClick={() => printLatest(result.doc, { received: result.received, change: result.change, deposit: result.depositApplied, depositLabel: result.replaced ? `ชำระแล้วในบิลเดิม ${result.replaced}` : undefined })}>
                 <Printer size={16} /> พิมพ์สลิป
               </button>
               <a href={`/sales/${result.doc.id}/print`} target="_blank" rel="noreferrer" className="btn btn-secondary" title="พิมพ์เอกสาร A4 สำหรับลูกค้าบริษัท">
@@ -964,7 +995,7 @@ const DOC_LABEL = {
   credit_note: 'ใบลดหนี้',
 };
 
-function RecentBills({ docs, onReprint, canRefund, canVoid, onReturn, onChanged }) {
+function RecentBills({ docs, onReprint, canRefund, canVoid, onReturn, onChanged, onEdit }) {
   const [voiding, setVoiding] = useState(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1032,6 +1063,11 @@ function RecentBills({ docs, onReprint, canRefund, canVoid, onReturn, onChanged 
                       </span>
                     ) : (
                       <>
+                        {!cancelled && d.docType !== 'credit_note' ? (
+                          <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onEdit(d)} title="แก้ไขบิล — ยกเลิกแล้วออกใหม่ (ลูกค้าซื้อเพิ่ม/แก้รายการ)" aria-label={`แก้ไขบิล ${d.docNumber}`}>
+                            <Pencil size={14} />
+                          </button>
+                        ) : null}
                         {canRefund && !cancelled && d.docType !== 'credit_note' ? (
                           <button type="button" className="btn btn-ghost btn-sm px-2" onClick={() => onReturn(d)} title="รับคืนสินค้า (ใบลดหนี้)" aria-label={`รับคืนสินค้าจาก ${d.docNumber}`}>
                             <Undo2 size={14} />
