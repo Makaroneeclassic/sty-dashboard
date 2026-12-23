@@ -517,11 +517,10 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
               <Plus size={14} /> เพิ่มรายการ
             </button>
           </div>
-          {/* ---- จอเล็ก: การ์ดต่อรายการ ----
-               ตารางหกคอลัมน์บีบลงจอมือถือแล้วช่องแคบจนอ่านค่าที่พิมพ์ไว้ไม่ออก
-               (ช่อง "หน่วย" เหลือกว้างพอแสดงตัวอักษรเดียว) จึงเปลี่ยนเป็นการ์ดที่มี
-               ป้ายกำกับทุกช่อง — ยาวกว่าแต่กรอกได้จริงด้วยนิ้วเดียว */}
-          <div className="card-body space-y-3 sm:hidden">
+          {/* ---- การ์ดต่อรายการ (ทุกขนาดจอ) ----
+               ตารางหกคอลัมน์บีบช่องชื่อ/คำอธิบายจนแคบอ่านยาก ทั้งบนมือถือและโน้ตบุ๊ก
+               จึงให้ชื่อกับคำอธิบายกว้างเต็มการ์ด ตัวเลขเรียงอยู่แถวล่าง (มือถือ 2×2, จอใหญ่ 4 ช่อง) */}
+          <div className="card-body space-y-3">
             {items.map((item, index) => (
               <div key={index} className="rounded-lg border border-[var(--color-line)] p-3 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -565,7 +564,7 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="field mb-0">
                     <label className="label" htmlFor={`m-qty-${index}`}>จำนวน</label>
                     <input
@@ -620,100 +619,13 @@ export default function SalesForm({ companies, defaultCompanyId, defaultType, in
                 </div>
               </div>
             ))}
-          </div>
-
-          {/* ---- จอกลางขึ้นไป: ตารางเหมือนเดิม ---- */}
-          <div className="table-wrap hidden sm:block">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th style={{ minWidth: '14rem' }}>รายการ</th>
-                  <th className="num" style={{ minWidth: '5rem' }}>จำนวน</th>
-                  <th style={{ minWidth: '7rem' }}>หน่วย</th>
-                  <th className="num" style={{ minWidth: '7rem' }}>ราคา/หน่วย</th>
-                  <th className="num" style={{ minWidth: '6rem' }}>ส่วนลด</th>
-                  <th className="num" style={{ minWidth: '7rem' }}>รวม</th>
-                  <th style={{ width: '3rem' }} />
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item, index) => (
-                  <tr key={index}>
-                    <td>
-                      <div className="mb-1">
-                        <LookupInput
-                          endpoint="/api/lookup/products"
-                    scan
-                          renderItem={ProductOption}
-                          placeholder="พิมพ์ชื่อ รหัส หรือยิงบาร์โค้ด"
-                          value={item.name}
-                          onChange={(text) => updateItem(index, 'name', text)}
-                          onSelect={(p) => linkItem(index, productPatch(p, item))}
-                        />
-                      </div>
-                      <ProductLink item={item} onPick={(patch) => linkItem(index, patch)} />
-                      <DescriptionBox
-                        placeholder="คำอธิบายเพิ่มเติม (ถ้ามี) — สเปก รุ่น ขอบเขตงาน · Enter ขึ้นบรรทัดใหม่"
-                        value={item.description}
-                        onChange={(text) => updateItem(index, 'description', text)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number" min="0" step="0.01" inputMode="decimal"
-                        className="input tnum text-end"
-                        value={item.quantity}
-                        onChange={(e) => updateItem(index, 'quantity', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      {/* พิมพ์เองก็ได้ เลือกจากรายการก็ได้ — ดู lib/units.js */}
-                      <input
-                        className="input"
-                        list={UNIT_LIST_ID}
-                        value={item.unitLabel}
-                        onChange={(e) => updateItem(index, 'unitLabel', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number" min="0" step="0.01" inputMode="decimal"
-                        className="input tnum text-end"
-                        placeholder="0.00"
-                        value={item.unitPrice}
-                        onChange={(e) => updateItem(index, 'unitPrice', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number" min="0" step="0.01" inputMode="decimal"
-                        className="input tnum text-end"
-                        value={item.discountAmount}
-                        onChange={(e) => updateItem(index, 'discountAmount', e.target.value)}
-                      />
-                    </td>
-                    <td className="num tnum">
-                      {formatBaht(
-                        (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0) - (Number(item.discountAmount) || 0),
-                        { symbol: false }
-                      )}
-                    </td>
-                    <td>
-                      {items.length > 1 ? (
-                        <button
-                          type="button"
-                          className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
-                          onClick={() => setItems((p) => p.filter((_, i) => i !== index))}
-                          aria-label="ลบรายการ"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm w-full border border-dashed border-[var(--color-line)]"
+              onClick={() => setItems((p) => [...p, { ...EMPTY_ITEM }])}
+            >
+              <Plus size={14} /> เพิ่มรายการ
+            </button>
           </div>
 
           {/* รายการหน่วยนับใช้ร่วมกันทุกช่องในหน้านี้ ประกาศครั้งเดียวพอ */}
@@ -1007,8 +919,8 @@ function DescriptionBox({ id, value, onChange, placeholder }) {
     <textarea
       id={id}
       ref={ref}
-      rows={2}
-      className="textarea min-h-[3.75rem] text-sm leading-relaxed resize-y"
+      rows={3}
+      className="textarea min-h-[5rem] text-sm leading-relaxed resize-y"
       placeholder={placeholder}
       value={value ?? ''}
       onChange={(e) => onChange(e.target.value)}
