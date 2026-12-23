@@ -9,7 +9,7 @@ import { can } from '@/lib/rbac';
 import { serialise, isUuid } from '@/lib/json';
 import { Card, StatusBadge } from '@/components/ui';
 import DocumentView from '@/components/DocumentView';
-import { presentForPrint } from '@/lib/pos';
+import { presentForPrint, POS_BUSINESS_LINE } from '@/lib/pos';
 import PrintButton from '@/components/PrintButton';
 import SaveJpgButton from '@/components/SaveJpgButton';
 import { executiveSignatureGate } from '@/lib/sales-approval';
@@ -79,6 +79,9 @@ export default async function SalesDetailPage({ params }) {
   // หน้าตาที่พิมพ์ให้ลูกค้า — ใบเสร็จเงินสดอาจไม่มีหัวบริษัท (ตั้งที่หน้าข้อมูลบริษัท)
   // เห็นใบของบริษัทอื่นได้เมื่อสิทธิ์ "ดูเอกสารขาย" มีขอบเขตทุกบริษัท
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
+  // พนักงานขายหน้าร้าน (ไม่มีสิทธิ์ดูเอกสารขาย) เปิดได้เฉพาะบิล POS — proxy ปล่อยมาด้วย pos.sell
+  const posOnly = !can(session, 'sales.view');
+  if (posOnly && doc.businessLine !== POS_BUSINESS_LINE) notFound();
 
   // วันรับรู้รายได้ตามเกณฑ์คงค้าง — สูตรเดียวกับรายงานการเงิน (lib/revenue.js)
   const jobDates = await jobDatesOf([doc.id, doc.convertedFromId]);
@@ -154,8 +157,9 @@ export default async function SalesDetailPage({ params }) {
   const meta = SALES_DOC_TYPES[doc.docType];
   // ใบใหญ่ที่ผู้บริหารยังไม่เซ็น — กติกาเดียวกับที่ปุ่มยืนยันและปุ่มแชร์ลิงก์ใช้
   const jpgGate = executiveSignatureGate(doc, 'บันทึกไฟล์ JPG');
-  const backHref =
-    doc.docType === 'quotation' ? '/sales/quotations' : doc.docType === 'invoice' ? '/sales/billing' : '/sales/invoices';
+  const backHref = posOnly
+    ? '/pos'
+    : doc.docType === 'quotation' ? '/sales/quotations' : doc.docType === 'invoice' ? '/sales/billing' : '/sales/invoices';
 
   // กติกาเดียวกับที่ API ใช้ ปุ่มจึงไม่มีทางโผล่บนใบที่แก้ไม่ได้
   const editGate = editability(doc, {

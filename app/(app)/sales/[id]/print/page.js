@@ -3,9 +3,10 @@ import { autoApproveSmallDocs } from '@/lib/sales-auto-approve';
 import { prisma } from '@/lib/db';
 import { warrantyQr } from '@/lib/warranty';
 import { getSession, crossCompany } from '@/lib/session';
+import { can } from '@/lib/rbac';
 import { serialise, isUuid } from '@/lib/json';
 import DocumentView from '@/components/DocumentView';
-import { presentForPrint } from '@/lib/pos';
+import { presentForPrint, POS_BUSINESS_LINE } from '@/lib/pos';
 import { receivedPaymentsOf } from '@/lib/sales-received';
 import PrintButton from '@/components/PrintButton';
 import Link from 'next/link';
@@ -44,6 +45,9 @@ export default async function PrintSalesDocPage({ params }) {
   // QR หน้ารับประกันบนเอกสาร A4 — เฉพาะบิลขายที่ออกแล้ว (ใบเสนอราคา/ร่าง/ยกเลิกได้ null)
   const warranty = await warrantyQr(doc, { onlyWithPhotos: true }).catch(() => null);
   if (!crossCompany(session, 'sales.view') && doc.companyId !== session.companyId) notFound();
+  // พนักงานขายหน้าร้าน (ไม่มีสิทธิ์ดูเอกสารขาย) เปิดได้เฉพาะบิล POS — proxy ปล่อยมาด้วย pos.sell
+  const posOnly = !can(session, 'sales.view');
+  if (posOnly && doc.businessLine !== POS_BUSINESS_LINE) notFound();
 
   /**
    * ใบใหญ่ที่ผู้บริหารยังไม่เซ็น — ไม่ให้เอกสารออกจากระบบทางหน้าพิมพ์
